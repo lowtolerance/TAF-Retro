@@ -5,6 +5,8 @@ import { runApp } from '@lowtolerance/taf/runtime';
 import { EventEmitter } from 'node:events';
 import { createRetro } from './app/app.js';
 import { Keyboard } from './app/keyboard.js';
+import { retroSound } from './app/audio.js';
+import { createPageAudio } from '@lowtolerance/taf-audio/web/page';
 import { systemOf, titleOf } from './app/systems.js';
 
 const $ = id => document.getElementById(id), canvas = $('screen'), ctx = canvas.getContext('2d', { alpha: false });
@@ -70,29 +72,9 @@ class Page extends EventEmitter {
   close() { if (!this.closed) { this.closed = true; this.emit('close'); } }
 }
 
-// ---- sound: a steady stream, resampled to what the device plays ----
-let audio, gain, next = 0, part = 0, lastL = 0, lastR = 0, pendingL = [], pendingR = [];
-const wake = () => { try { if (!audio) { audio = new AudioContext({ latencyHint: 'interactive' }); gain = audio.createGain(); gain.gain.value = 0.7; gain.connect(audio.destination); } if (audio.state !== 'running') audio.resume(); } catch {} };
-const sound = {
-  push(samples, rate) {
-    if (audio?.state !== 'running') return;
-    // Play a touch faster or slower to stay a twentieth of a second ahead.
-    const ahead = next - audio.currentTime, step = rate / audio.sampleRate * (1 + Math.max(-0.01, Math.min(0.01, (ahead - 0.06) * 0.15)));
-    for (let i = 0; i < samples.length; i += 2) {
-      const l = samples[i] / 32768, r = samples[i + 1] / 32768;
-      for (; part < 1; part += step) { pendingL.push(lastL + (l - lastL) * part); pendingR.push(lastR + (r - lastR) * part); }
-      part -= 1; lastL = l; lastR = r;
-    }
-    if (pendingL.length < audio.sampleRate / 70) return;
-    if (ahead > 0.2) { pendingL = []; pendingR = []; return; }
-    const buffer = audio.createBuffer(2, pendingL.length, audio.sampleRate); buffer.getChannelData(0).set(pendingL); buffer.getChannelData(1).set(pendingR);
-    if (ahead < 0.005) next = audio.currentTime + 0.05;
-    const source = audio.createBufferSource(); source.buffer = buffer; source.connect(gain); source.start(next);
-    next += buffer.duration; pendingL = []; pendingR = [];
-  },
-  stop() { pendingL = []; pendingR = []; lastL = lastR = 0; },
-};
-for (const n of ['pointerdown', 'pointerup', 'keydown']) addEventListener(n, wake, true); // a page may only make sound after you touch it
+// ---- sound ----
+const audio = createPageAudio(), sound = retroSound(audio.service);
+for (const n of ['pointerdown', 'pointerup', 'keydown']) addEventListener(n, () => { audio.start(); }, true); // a page may only make sound after you touch it
 
 // ---- saves and your own games, in this browser ----
 const files = new Map(), own = new Map(); let db = null;

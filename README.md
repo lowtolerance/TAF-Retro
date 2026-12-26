@@ -9,7 +9,7 @@ You need Node.js 22.5 or newer, and git.
 ```sh
 npm install
 npm run get-games     # fetches a dozen free homebrew games
-npm start             # in this terminal
+npm start             # in this terminal, with sound
 npm run web           # in the browser, at http://127.0.0.1:3777, with sound
 npm run telnet        # for callers, at telnet 127.0.0.1 2424
 ```
@@ -21,6 +21,7 @@ For your own games, put `.gb`, `.gbc`, `.nes` or `.zip` files in `games/`, or na
 | `--blocks half`, `quadrant` or `sextant` | How finely to draw. `quadrant` is the default. `sextant` is sharpest, but needs a font with Unicode 13 block characters |
 | `--ansi` | For classic BBS terminals: 16 colors and CP437 blocks. Telnet callers with one get this by themselves |
 | `--saves <dir>` | Where saves go |
+| `--no-sound` | Play in silence |
 | `--port`, `--host` | Where `--telnet` or `--web` listens. Telnet is not encrypted |
 
 ## Keys
@@ -87,7 +88,9 @@ The dmg-acid2 and cgb-acid2 accuracy pictures come out right on every pixel. The
 
 Not tested: commercial games, Windows Terminal, SyncTERM, SSH, Safari and real phones.
 
-Known limits: one player, and sound only in the browser.
+**Sound** goes through TAF's audio engine, kept in `vendor/` until it is published. In a terminal it needs PipeWire, PulseAudio, ALSA, SoX or FFplay. Windows needs nothing extra, but sound there has not been tried yet.
+
+Known limits: one player, and Telnet callers play in silence.
 
 ## License
 
