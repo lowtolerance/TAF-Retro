@@ -10,3 +10,5 @@ assert.ok(d.show(frame,90,25));
 d.clear();
 d.clear();
 assert.deepEqual(writes.map(s => s.includes('d=I')), [false,true,false,true]);
+const blocked = gameDisplay(caps,'auto', () => false);
+assert.equal(blocked.show(frame,80,25),false);

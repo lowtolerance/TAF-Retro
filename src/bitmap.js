@@ -7,7 +7,7 @@ export function gameDisplay(caps, request, write) {
   function clear() {
     const bytes = surface.clear();
     last = undefined;
-    if (bytes) write(bytes);
+    if (bytes) write(bytes, true);
   }
   return {
     clear,
@@ -17,7 +17,7 @@ export function gameDisplay(caps, request, write) {
       const data = surface.draw(frame, cols, rows);
       if (!data) { clear(); return false; }
       last = size;
-      write(data);
+      if (write(data, false) === false) { clear(); return false; }
       return true;
     }
   };

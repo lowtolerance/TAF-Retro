@@ -33,9 +33,9 @@ export async function play(transport, app, services = {}) {
   const session = new TerminalSession(transport, { createDecoder: kittyDecoder(keyboard, { interrupt: () => transport.kind === 'stdio' && transport.close() }) });
   const { caps } = transport, colors = services.colors ?? (caps.encoding === 'cp437' || caps.color === 16 ? 16 : undefined);
   const link = linkFor(session, transport);
-  const display = colors === 16 ? undefined : gameDisplay(
+  const display = colors === 16 || transport.cells ? undefined : gameDisplay(
     { ...services.graphicsCaps, ...caps }, services.graphics,
-    bytes => { if (!session.closed) session.control(Buffer.from(bytes)); });
+    (bytes, cleanup) => cleanup ? session.control(Buffer.from(bytes)) : session.tryBitmap(Buffer.from(bytes)));
   if (colors !== 16) session.control(Buffer.from(KEYS_ON));
   try { return await runApp(session, app, { keyboard, link, ...services, display, ...(colors && { colors }) }); }
   finally { if (!session.closed && colors !== 16) session.control(Buffer.from(KEYS_OFF)); }
