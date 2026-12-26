@@ -1,0 +1,207 @@
+// Playing one game: time, buttons, saves, and the menu over the picture.
+import { Core, PAD } from './engine.js';
+import { BLOCKS, PixelSurface } from './pixels.js';
+import { SYSTEMS, SHADES } from './systems.js';
+import { Pace } from './link.js';
+import { HELP, ago, inks, panel } from './ui.js';
+
+const KEYS = {
+  up: PAD.up, w: PAD.up, down: PAD.down, s: PAD.down, left: PAD.left, a: PAD.left, right: PAD.right, d: PAD.right,
+  x: PAD.a, k: PAD.a, ' ': PAD.a, z: PAD.b, j: PAD.b, enter: PAD.start, tab: PAD.select, backspace: PAD.select,
+};
+const MOVES = PAD.up | PAD.down | PAD.left | PAD.right;
+const SPEEDS = [1, 2, 4], VIEWS = ['whole', 'top', 'middle', 'bottom'], SLOTS = 4;
+const MARK_EVERY = 20, MARKS = 60; // rewind: a third of a second a step, twenty seconds in all
+
+/** The largest area of this shape, preferring one where every game pixel gets the same width. */
+export function fit(cols, rows, shape, across = 0) {
+  let w = Math.max(1, Math.min(cols, Math.round(rows * 2 * shape)));
+  const even = across && Math.floor(w * 2 / across) * across / 2;
+  if (even && w < even * 1.2) w = even;
+  const h = Math.max(1, Math.min(rows, Math.round(w / 2 / shape)));
+  return { x: cols - w >> 1, y: rows - h >> 1, w, h };
+}
+
+/** What part of the frame to show, in an area of a given size. */
+export function cropFor(system, { width, height }, area, view = 'whole') {
+  const trim = system.trim ?? 0, whole = { x: 0, y: trim, w: width, h: height - trim * 2 };
+  if (view === 'whole') return whole;
+  const h = Math.min(whole.h, Math.round(whole.h * system.shape * area.h * 2 / area.w));
+  return { ...whole, h, y: trim + Math.round((whole.h - h) * { top: 0, middle: 0.5, bottom: 1 }[view]) };
+}
+
+export const names = game => ({ battery: `${game.id}.srm`, last: `${game.id}.last`, slot: n => `${game.id}.${n}` });
+
+/**
+ * Play a game until the caller goes back. settings are kept between games by whoever calls this.
+ * Returns { reason: 'back' | 'left', seconds }.
+ */
+export async function playGame(ui, { game, rom, module, storage, settings, clock = () => performance.now(), pace }) {
+  const { keyboard, sound, link, colors, stats, paints = 30 } = ui.services, classic = colors === 16, ink = inks(classic);
+  const system = SYSTEMS[game.system], plain = game.system === 'gb', files = names(game);
+  const shades = () => plain ? SHADES[settings.shades % SHADES.length].options : {};
+  const core = new Core({ module, rom, name: `${game.id}.${game.system}`, options: shades() });
+  const surface = new PixelSurface();
+  pace ??= new Pace(link, clock); // one count of what is on its way, however many screens share the line
+  const frames = [null, null]; // copies of the last two, to blend
+  const marks = [], held = new Map(), down = new Set(); // held: button -> frame it comes up again
+  let speed = 1, menu = null, help = false, toast = null, latched = 0, rewinding = false, stepped = 0, sinceMark = 0, turn = 0, seconds = 0;
+  let saved = storage.read(files.battery);
+  if (saved) core.battery = saved;
+  const last = storage.read(files.last);
+  core.run(); // some cores only take a saved moment once they have started
+  if (last && core.load(last)) say('Back where you left off');
+  function say(text) { toast = { text, until: clock() + 2500 }; }
+
+  function keep() {
+    const now = core.battery;
+    if (!now || saved && now.every((v, i) => v === saved[i]) || !saved && !now.some(v => v !== now[0])) return;
+    storage.write(files.battery, now); saved = now;
+  }
+  const slotInfo = () => { const at = settings.slots?.[game.id]?.[settings.slot]; return at ? ago(at) : 'empty'; };
+  function saveSlot() {
+    storage.write(files.slot(settings.slot), core.save());
+    ((settings.slots ??= {})[game.id] ??= {})[settings.slot] = Date.now(); settings.changed?.();
+    say(`Saved in slot ${settings.slot}`);
+  }
+  function loadSlot() {
+    const bytes = storage.read(files.slot(settings.slot));
+    if (!bytes) return say(`Slot ${settings.slot} is empty`);
+    say(core.load(bytes) ? `Loaded slot ${settings.slot}` : 'This save is from another version'); marks.length = 0;
+  }
+  function rewind() { const mark = marks.pop(); if (!mark) { rewinding = false; return say('No more to rewind'); } core.load(mark); step(0); sinceMark = 0; say('Rewind'); }
+
+  function buttons() {
+    let bits = latched;
+    for (const name of down) bits |= KEYS[name] ?? 0;
+    for (const [bit, until] of held) if (core.frames < until) bits |= bit; else held.delete(bit);
+    if (bits & PAD.left && bits & PAD.right) bits &= ~(PAD.left | PAD.right); // no real pad can do this, and some games break
+    if (bits & PAD.up && bits & PAD.down) bits &= ~(PAD.up | PAD.down);
+    return bits;
+  }
+  function step(bits) {
+    if (!core.run(bits)) return;
+    const f = core.frame, to = turn ^= 1;
+    if (frames[to]?.pixels.length !== f.pixels.length) frames[to] = { ...f, pixels: f.pixels.slice() }; else { frames[to].pixels.set(f.pixels); Object.assign(frames[to], { width: f.width, height: f.height, pitch: f.pitch }); }
+  }
+
+  const choose = (list, now, by) => list[(list.indexOf(now) + by + list.length) % list.length];
+  const rows = () => [
+    { id: 'go', text: 'Keep playing' },
+    { id: 'save', text: 'Save', value: `slot ${settings.slot}`, turn: by => { settings.slot = (settings.slot - 1 + by + SLOTS) % SLOTS + 1; } },
+    { id: 'load', text: 'Load', value: `slot ${settings.slot}, ${slotInfo()}`, turn: by => { settings.slot = (settings.slot - 1 + by + SLOTS) % SLOTS + 1; } },
+    { id: 'speed', text: 'Speed', value: `${speed}x`, turn: by => { speed = choose(SPEEDS, speed, by); } },
+    { id: 'view', text: 'View', value: settings.view === 'whole' ? 'whole picture' : `closer, ${settings.view}`, turn: by => { settings.view = choose(VIEWS, settings.view, by); surface.reset(); } },
+    ...plain ? [{ id: 'shades', text: 'Shades', value: SHADES[settings.shades].name, turn: by => { settings.shades = (settings.shades + by + SHADES.length) % SHADES.length; for (const [k, v] of Object.entries(shades())) core.option(k, v); step(0); step(0); } }] : [],
+    { id: 'light', text: 'Brightness', value: `${settings.light}`, turn: by => { settings.light = Math.max(1, Math.min(5, settings.light + by)); } },
+    ...classic ? [] : [{ id: 'blocks', text: 'Block size', value: settings.blocks, turn: by => { settings.blocks = choose(BLOCKS, settings.blocks, by); } }],
+    ...keyboard?.real ? [] : [{ id: 'taps', text: 'Direction keys', value: settings.latch ? 'stay down' : 'tap', turn: () => { settings.latch = !settings.latch; latched = 0; } }],
+    ...sound ? [{ id: 'mute', text: 'Sound', value: settings.mute ? 'off' : 'on', turn: () => { settings.mute = !settings.mute; } }] : [],
+    { id: 'keys', text: 'Keys' }, { id: 'reset', text: 'Start over' }, { id: 'back', text: 'Back to the games' },
+  ];
+  /** Returns 'back' to leave. */
+  function pick(row) {
+    if (row.turn && row.id !== 'save' && row.id !== 'load') { row.turn(1); settings.changed?.(); return; }
+    if (row.id === 'keys') { help = true; return; }
+    if (row.id === 'back') return 'back';
+    menu = null;
+    if (row.id === 'save') saveSlot();
+    if (row.id === 'load') loadSlot();
+    if (row.id === 'reset') { core.reset(); marks.length = 0; }
+  }
+  const letGo = () => { down.clear(); held.clear(); latched = 0; rewinding = false; };
+
+  function key(name, isDown, ctrl = false) { // isDown is undefined when a terminal reports only presses
+    if (name.length === 1) name = name.toLowerCase();
+    if (isDown === false) { down.delete(name); if (name === 'r') rewinding = false; return; }
+    if (name === 'f12' || ctrl && name === 'x') return 'left';
+    if (help) { help = false; return; }
+    if (ctrl && name === 'b') { if (!classic) { settings.blocks = choose(BLOCKS, settings.blocks, 1); say(`Block size: ${settings.blocks}`); } return; }
+    if (menu) {
+      const list = rows(), row = list[menu.at = Math.min(menu.at, list.length - 1)];
+      if (name === 'escape') menu = null;
+      else if (name === 'up' || name === 'w') menu.at = (menu.at - 1 + list.length) % list.length;
+      else if (name === 'down' || name === 's') menu.at = (menu.at + 1) % list.length;
+      else if (name === 'left' || name === 'a') { row.turn?.(-1); settings.changed?.(); }
+      else if (name === 'right' || name === 'd') { row.turn?.(1); settings.changed?.(); }
+      else if (name === 'enter' || name === ' ' || name === 'x' || name === 'k') return pick(row);
+      else if (name === 'z' || name === 'j') menu = null;
+      return;
+    }
+    if (name === 'escape' || name === 'p') { letGo(); menu = { at: 0 }; return; }
+    if (name === 'f1' || name === '?') { letGo(); help = true; return; }
+    if (name === 'f2') return void saveSlot();
+    if (name === 'f3') return void loadSlot();
+    if (name === 'r') { if (isDown) rewinding = true; rewind(); stepped = clock(); return; }
+    if (name === 'f') { speed = speed === 1 ? 4 : 1; return; }
+    if (name === 'v') { settings.view = choose(VIEWS, settings.view, 1); surface.reset(); say(settings.view === 'whole' ? 'Whole picture' : `Closer: ${settings.view}`); return; }
+    if (name === 'g') { settings.light = settings.light % 5 + 1; say(`Brightness ${settings.light}`); return; }
+    if (name === 'm' && sound) { settings.mute = !settings.mute; say(settings.mute ? 'Sound off' : 'Sound on'); return; }
+    const bit = KEYS[name];
+    if (!bit) return;
+    if (isDown) { down.add(name); return; }
+    // No releases. A tap is one short press, and a held key repeats it. In the other mode a
+    // direction stays down until it is pressed again or another one is.
+    if (bit & MOVES) {
+      if (settings.latch) { latched = latched === bit ? 0 : bit; return; }
+      for (const b of held.keys()) if (b & MOVES && b !== bit) held.delete(b);
+      held.set(bit, core.frames + 9);
+    } else {
+      for (const [b, until] of held) if (b & MOVES) held.set(b, Math.max(until, core.frames + 24)); // keep moving through a jump
+      held.set(bit, core.frames + 7);
+    }
+  }
+
+  function paint() {
+    const { screen: s } = ui, frame = frames[turn] ?? core.frame;
+    s.clear({ bg: ink.dark });
+    if (frame) {
+      const full = { x: 0, y: 0, w: ui.cols, h: ui.rows }, area = settings.view === 'whole' ? fit(ui.cols, ui.rows, system.shape, frame.width) : full, crop = cropFor(system, frame, area, settings.view);
+      if (area.x > 0 && !classic) s.fill(0, 0, ui.cols, ui.rows, ' ', { bg: ink.dark });
+      surface.draw(s, { ...frame, before: paints < 50 && frames[turn ^ 1]?.pixels, crop }, area, { blocks: settings.blocks, classic, quality: pace.quality, gamma: 0.7 + settings.light * 0.15 });
+    }
+    if (toast && clock() > toast.until) toast = null;
+    const note = rewinding ? 'Rewinding' : toast?.text ?? (speed > 1 ? `${speed}x` : '');
+    ui.services.note?.(menu || help ? '' : note);
+    if (note && !ui.services.note && !menu && !help) s.put(1, ui.rows - 1, ` ${note} `, { fg: ink.lit, bg: ink.red });
+    if (menu) panel(s, [{ text: game.title, title: true }, { text: '', title: true }, ...rows().map((r, i) => ({ ...r, on: i === menu.at }))], ink, { wide: 38, foot: 'arrows, Enter, Esc' });
+    if (help) panel(s, HELP, ink, { wide: 38, foot: 'any key' });
+    s.hideCursor(); ui.flush(); pace.sent();
+  }
+
+  let due = clock(), shown = -Infinity, checked = clock(), marked = clock(), dirty = true;
+  try {
+    for (;;) {
+      let now = clock(), ran = false;
+      if (now - due > 250) due = now;
+      const stopped = menu || help;
+      if (stopped) due = now + 1000 / core.fps;
+      while (now >= due) {
+        due += 1000 / core.fps;
+        if (rewinding) { if (now - stepped > 70) { stepped = now; rewind(); ran = true; } continue; }
+        for (let i = 0; i < speed; i++) {
+          step(buttons()); ran = true;
+          if (sound && !settings.mute && speed === 1) sound.push(core.sound, core.rate);
+          if (++sinceMark >= MARK_EVERY) { sinceMark = 0; marks.push(core.save()); if (marks.length > MARKS) marks.shift(); }
+        }
+        seconds += 1 / core.fps;
+      }
+      if ((dirty || ran && now - shown >= 1000 / paints - 4) && pace.ready()) { paint(); shown = now; dirty = false; }
+      if (now - checked > 5000) { checked = now; keep(); if (!stopped && now - marked > 15000) { marked = now; storage.write(files.last, core.save()); } } // a crash costs seconds
+      stats?.({ playing: true, system, menu: !!menu || help, painted: pace.painted, skipped: pace.skipped, quality: pace.quality, frames: core.frames, buttons: buttons(), toast: toast?.text });
+
+      now = clock();
+      const event = await ui.key(Math.max(1, Math.ceil(due - now)));
+      const press = (...args) => { dirty = true; return key(...args); };
+      for (const k of keyboard?.take() ?? []) { const end = press(k.name, k.down); if (end) return { reason: end, seconds }; }
+      if (!event) continue;
+      if (event.name === 'resize') { surface.reset(); dirty = true; continue; }
+      if (event.name === 'unknown') { if (event.seq === '\x1b[0n') pace.heard(); continue; }
+      const end = press(event.name === 'char' ? event.ch : event.name === 'space' ? ' ' : event.name, undefined, event.ctrl);
+      if (end) return { reason: end, seconds };
+    }
+  } finally { // also when the line drops
+    sound?.stop?.(); ui.services.note?.('');
+    try { keep(); storage.write(files.last, core.save()); } catch {}
+  }
+}

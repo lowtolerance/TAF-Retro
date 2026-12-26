@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TAF-Retro</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<script type="importmap">{ "imports": {
+  "@lowtolerance/taf/term/screen": "./taf/term/screen.js", "@lowtolerance/taf/term/decoder": "./taf/term/decoder.js",
+  "@lowtolerance/taf/session": "./taf/session/index.js", "@lowtolerance/taf/runtime": "./taf/runtime/index.js",
+  "@lowtolerance/taf/term/cp437": "./taf/term/cp437.js", "@lowtolerance/taf/term/width": "./taf/term/width.js",
+  "node:string_decoder": "./shims.js", "node:events": "./shims.js", "node:fs": "./shims.js", "node:fs/promises": "./shims.js", "node:path": "./shims.js", "node:crypto": "./shims.js"
+} }</script>
+<style>
+:root { color-scheme: light; --shell: #c8c4bc; --edge: #a5a097; --ink: #2c2a34; --blue: #2a3086; --red: #96184e; --deep: #6b1038; --key: #3a3942; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--shell); color: var(--ink); font: 15px/1.4 "DejaVu Sans Mono", Menlo, Consolas, monospace; overflow: hidden; overscroll-behavior: none; }
+body { display: flex; flex-direction: column; height: 100dvh; padding-top: env(safe-area-inset-top); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: none; }
+#stage { flex: 1; position: relative; min-height: 0; }
+.playing #stage { background: #16161c; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
+#note { position: absolute; left: 10px; bottom: 10px; background: var(--red); color: #fff; padding: 4px 12px; border-radius: 3px; font-size: 14px; pointer-events: none; }
+#note:empty { display: none; }
+button { font: inherit; color: inherit; border: 0; background: none; padding: 0; touch-action: none; cursor: pointer; }
+button:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+#own { position: absolute; right: 0; top: 0; }
+#pads { display: none; }
+.touch #pads { display: grid; grid-template-columns: 156px 1fr; align-items: center; row-gap: 14px; padding: 14px 16px calc(16px + env(safe-area-inset-bottom)); border-top: 2px solid var(--edge); }
+#cross { width: 144px; height: 144px; position: relative; touch-action: none; }
+#cross::before, #cross::after { content: ""; position: absolute; background: var(--key); border-radius: 6px; }
+#cross::before { left: 48px; top: 0; width: 48px; height: 144px; } #cross::after { left: 0; top: 48px; width: 144px; height: 48px; }
+#cross i { position: absolute; z-index: 1; width: 48px; height: 48px; border-radius: 6px; } #cross i.on { background: #5d5b68; }
+#cross .up { left: 48px; top: 0; } #cross .down { left: 48px; top: 96px; } #cross .left { left: 0; top: 48px; } #cross .right { left: 96px; top: 48px; }
+#round { display: flex; justify-content: flex-end; gap: 16px; transform: rotate(-16deg); }
+#round button { width: 72px; height: 72px; border-radius: 50%; background: var(--red); color: #fff; font-size: 22px; font-weight: bold; } #round button.on { background: var(--deep); }
+#round span { display: inline-block; transform: rotate(16deg); }
+#slim { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+#slim button { height: 44px; border-radius: 22px; background: #8f8b84; color: #fff; font-size: 14px; } #slim button.on { background: #6c6962; }
+#slim button { background: #6f6b6a; }
+@media (orientation: landscape) and (max-height: 560px) {
+  .touch { flex-direction: row; }
+  .touch #pads { position: absolute; inset: 0; border: 0; padding: 12px max(14px, env(safe-area-inset-left)); grid-template-columns: 1fr 1fr; align-content: end; pointer-events: none; }
+  .touch #pads > * { pointer-events: auto; } .touch #slim { width: 380px; justify-self: center; order: 3; } .touch #slim button { height: 36px; }
+  .touch #stage { margin: 0 172px 52px; }
+}
+</style>
+</head>
+<body>
+<main id="stage">
+  <canvas id="screen" tabindex="0" aria-label="TAF-Retro, drawn in text characters"></canvas>
+  <div id="note" role="status"></div>
+</main>
+<div id="pads">
+  <div id="cross" aria-label="Direction pad"><i class="up"></i><i class="down"></i><i class="left"></i><i class="right"></i></div>
+  <div id="round"><button data-key="z"><span>B</span></button><button data-key="x"><span>A</span></button></div>
+  <div id="slim"><button data-key="tab" id="select">System</button><button data-key="enter" id="begin">Play</button><button data-key="r" id="third">Favorite</button><button data-key="escape" id="fourth">Add game</button></div>
+</div>
+<input type="file" id="file" accept=".gb,.gbc,.nes" multiple hidden>
+<script type="module" src="./main.js"></script>
+</body>
+</html>

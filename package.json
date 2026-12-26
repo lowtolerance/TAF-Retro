@@ -1,0 +1,22 @@
+{
+  "name": "taf-retro",
+  "version": "0.1.0",
+  "description": "Game Boy, Game Boy Color and NES games in a terminal, as a TAF application",
+  "private": true,
+  "type": "module",
+  "license": "GPL-2.0-or-later",
+  "engines": { "node": ">=22.5" },
+  "bin": { "taf-retro": "src/cli.js" },
+  "exports": { ".": "./src/index.js", "./pixels": "./src/pixels.js", "./engine": "./src/engine.js" },
+  "scripts": {
+    "start": "node src/cli.js",
+    "web": "node src/cli.js --web",
+    "telnet": "node src/cli.js --telnet",
+    "get-games": "node scripts/get-games.js",
+    "build": "sh scripts/build-cores.sh",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@lowtolerance/taf": "git+https://github.com/lowtolerance/TAF.git#7c2506629929dc82460f7978a5bdd521094fdc8a"
+  }
+}
