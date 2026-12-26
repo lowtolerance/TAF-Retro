@@ -48,3 +48,47 @@ test('two callers share a door, with saves of their own, and only free games on 
     assert.ok(readdirSync(join(dir, 'one')).some(f => f.endsWith('.last'))); assert.ok(!existsSync(join(dir, 'two')) || !readdirSync(join(dir, 'two')).some(f => f.endsWith('.last')));
   } finally { child.kill(); rmSync(mine, { force: true }); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('RGB door plays Domino, measures both protocols and returns to text', async () => {
+  const { bitmapSurface } = await import('@lowtolerance/taf/term/bitmap');
+  const caps = {kittyGraphics:true,sixel:true,cellWidth:8,cellHeight:16};
+  const displays = ['kitty','sixel'].map(mode => bitmapSurface(caps,mode));
+  const bytes = [0,0];
+  const dir = mkdtempSync(join(tmpdir(),'retro-ipc-'));
+  const child = fork(at('../src/door.js'), [], {serialization:'advanced'});
+  const send = message => child.send({id:3,...message});
+  let count = 0, cleared = false, resumed = false;
+  try {
+    child.on('message', m => {
+      if (m.t === 'ready') send({t:'open',cols:80,rows:25,saves:dir,rgb565:true});
+      if (m.t === 'probe') send({t:'heard'});
+      if (m.t === 'clearBitmap') cleared = true;
+      if (m.t === 'frame') {
+        if (cleared) resumed = true;
+        send({t:'shown'});
+      }
+      if (m.t === 'rgb565') {
+        assert.equal(m.cols,80);
+        assert.equal(m.rows,25);
+        displays.forEach((display,i) => {
+          const data = display.draw(m,m.cols,m.rows);
+          assert.ok(data.length);
+          bytes[i] += data.length;
+        });
+        if (++count === 60) send({t:'textOnly'});
+        send({t:'shown'});
+      }
+    });
+    await sleep(900);
+    for (const name of [...'/domino','enter']) {
+      send({t:'press',name,down:true});
+      send({t:'press',name,down:false});
+    }
+    for (let n=0; n<100 && !resumed; n++) await sleep(100);
+    assert.ok(resumed && count >= 60, JSON.stringify({resumed,count,cleared}));
+    console.log('Domino bytes/sec normalized to 30 fps (Kitty, Sixel)',bytes.map(b => b*30/count));
+  } finally {
+    child.kill();
+    rmSync(dir,{recursive:true,force:true});
+  }
+});

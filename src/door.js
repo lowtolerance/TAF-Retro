@@ -35,7 +35,7 @@ const callers = new Map(), free = scan(GAMES).filter(g => g.source), ids = new S
 const games = [...free, ...process.env.RETRO_GAMES ? scan(process.env.RETRO_GAMES).filter(g => !ids.has(g.id)) : []];
 const send = message => { if (process.connected) process.send(message, () => {}); };
 
-async function open({ id, cols, rows, saves, colors, blocks, sound }) {
+async function open({ id, cols, rows, saves, colors, blocks, sound, rgb565 }) {
   if (callers.has(id)) return;
   const transport = new MemoryTransport({ cols, rows, cells: true }), keyboard = new Keyboard();
   const link = { busy: false, heard: 0, since: 0, probe: () => send({ t: 'probe', id }) };
@@ -54,7 +54,24 @@ async function open({ id, cols, rows, saves, colors, blocks, sound }) {
     return now - lost;
   };
   callers.set(id, { transport, keyboard, link });
-  const services = { keyboard, link, blocks, ...(colors && { colors }), ...(sound && { sound: squeeze(data => send({ t: 'stream', id, rate: RATE, data })) }) };
+  // Only opted-in hosts receive pixels. Terminal escape sequences never cross IPC.
+  let enabled = rgb565 === true && colors !== 16, active = false;
+  const display = {
+    show({ pixels, width, height, pitch }) {
+      if (!enabled || pixels.length > 524288) { this.clear(); return false; }
+      active = link.busy = true;
+      link.since = performance.now();
+      send({ t: 'rgb565', id, cols: transport.cols, rows: transport.rows,
+        pixels: pixels.slice(), width, height, pitch });
+      return true;
+    },
+    clear() {
+      if (active) send({ t: 'clearBitmap', id });
+      active = false;
+    }
+  };
+  callers.get(id).fallback = () => { enabled = false; display.clear(); };
+  const services = { ...(enabled && { display }), keyboard, link, blocks, ...(colors && { colors }), ...(sound && { sound: squeeze(data => send({ t: 'stream', id, rate: RATE, data })) }) };
   let end;
   try { end = await runApp(new TerminalSession(transport), createRetro({ games, core: loadCore, storage: folderStorage(saves), clock }), services); }
   catch (error) { end = error instanceof Disconnected ? { reason: 'closed' } : { reason: 'error', error }; }
@@ -70,6 +87,7 @@ process.on('message', message => {
   if (message.t === 'key') transport.send(message.key);
   else if (message.t === 'press') keyboard.event(message.name, message.down);
   else if (message.t === 'resize') transport.resize(message.cols, message.rows);
+  else if (message.t === 'textOnly') caller.fallback();
   else if (message.t === 'shown') link.busy = false;
   else if (message.t === 'heard') link.heard++;
   else if (message.t === 'close') transport.close();
