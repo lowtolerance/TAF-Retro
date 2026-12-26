@@ -1,0 +1,48 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { fork } from 'node:child_process';
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { RATE, squeeze } from '../src/ulaw.js';
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const at = p => fileURLToPath(new URL(p, import.meta.url));
+
+test('sound is squeezed at the right speed and loudness', () => {
+  const pieces = [], q = squeeze(b => pieces.push(b)), n = 32768, tone = new Int16Array(n * 2);
+  for (let i = 0; i < n; i++) tone[i * 2] = tone[i * 2 + 1] = Math.round(12000 * Math.sin(i / 32768 * 440 * 2 * Math.PI));
+  for (let i = 0; i < tone.length; i += 1000) q.push(tone.subarray(i, i + 1000), 32768);
+  const all = Buffer.concat(pieces), open = b => { b = ~b & 255; const v = ((b & 15) * 8 + 132 << (b >> 4 & 7)) - 132; return b & 128 ? -v : v; };
+  assert.ok(Math.abs(all.length - RATE) <= RATE / 20 + 1, `${all.length}`);
+  for (let i = 0; i < all.length; i += 7) assert.ok(Math.abs(open(all[i]) - 12000 * Math.sin((i + .5) / RATE * 440 * 2 * Math.PI)) < 900, `${i}`);
+});
+
+test('two callers share a door, with saves of their own, and only free games on the shelf', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'retro-')), mine = at('../games/zz-not-free.gb'), seen = new Map();
+  copyFileSync(at('data/dmg-acid2.gb'), mine);
+  const child = fork(at('../src/door.js'), [], { serialization: 'advanced' }), send = m => child.send(m);
+  try {
+    const got = id => seen.get(id) ?? seen.set(id, { frames: 0, bytes: 0, text: '', end: null }).get(id);
+    await new Promise(ok => child.on('message', m => {
+      if (m.t === 'ready') return ok();
+      const c = got(m.id);
+      if (m.t === 'frame') { c.frames++; c.text = [...m.ch].map(v => v ? String.fromCodePoint(v) : '').join(''); send({ t: 'shown', id: m.id }); }
+      if (m.t === 'probe') send({ t: 'heard', id: m.id });
+      if (m.t === 'stream') { assert.equal(m.rate, RATE); c.bytes += m.data.length; }
+      if (m.t === 'end') c.end = m;
+    }));
+    send({ t: 'open', id: 1, cols: 80, rows: 25, saves: join(dir, 'one'), sound: true }); send({ t: 'open', id: 2, cols: 80, rows: 25, saves: join(dir, 'two'), colors: 16 });
+    await sleep(900);
+    assert.match(got(1).text, /Squirrel Domino/); assert.doesNotMatch(got(1).text, /zz-not-free/);
+    for (const ch of '/domino') send({ t: 'press', id: 1, name: ch, down: true });
+    send({ t: 'press', id: 1, name: 'enter', down: true }); send({ t: 'press', id: 1, name: 'enter', down: false });
+    await sleep(600); const before = { ...got(1) }; await sleep(2000);
+    const rate = (got(1).bytes - before.bytes) / 2; assert.ok(rate > RATE * 0.85 && rate < RATE * 1.15, `${rate}`); assert.ok(got(1).frames - before.frames > 40);
+    assert.equal(got(2).bytes, 0);
+    send({ t: 'close', id: 1 }); send({ t: 'key', id: 2, key: { name: 'escape' } }); await sleep(400);
+    assert.equal(got(1).end.reason, 'closed'); assert.equal(got(2).end.reason, 'left');
+    assert.ok(readdirSync(join(dir, 'one')).some(f => f.endsWith('.last'))); assert.ok(!existsSync(join(dir, 'two')) || !readdirSync(join(dir, 'two')).some(f => f.endsWith('.last')));
+  } finally { child.kill(); rmSync(mine, { force: true }); rmSync(dir, { recursive: true, force: true }); }
+});

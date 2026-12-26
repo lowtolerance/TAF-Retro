@@ -75,6 +75,8 @@ await ui.push(retro, { colors })   // or from inside an app
 
 With `ui.push`, grant what you have: `keyboard` (key releases), `link` (pacing), `sound`, `blocks`, `colors: 16`.
 
+A bulletin board can also run `src/door.js` as a child process that serves all its callers. Its messages are listed at the top of the file. NIGHTLINE's Retro Arcade door works this way. It offers only the free games in `games/catalog.json`, plus a folder you name in `RETRO_GAMES`.
+
 ## Add a system
 
 Each emulator is a [libretro](https://www.libretro.com) core compiled together with `cores/host.c`, a front end of about 100 lines. Add the core to `scripts/build-cores.sh`, then describe the system in `src/systems.js`. Cores that need a graphics card or a BIOS file won't work this way.
