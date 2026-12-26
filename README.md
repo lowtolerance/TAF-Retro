@@ -46,8 +46,8 @@ On the shelf, F marks a favorite, `/` searches and Tab changes the system.
 
 | Window | Game Boy (160x144) | NES (256x224) |
 | --- | --- | --- |
-| 80x25 | A third of the detail. Big shapes are clear, small text is not | Less |
-| 160x72 | Every pixel | Most |
+| 80x25 | About a fifth of the pixels. Big shapes are clear, small text is not | About a tenth |
+| 160x72 | Every pixel | About half the lines |
 | 195x75, sextants | Every pixel | Every line |
 
 ## Over a network

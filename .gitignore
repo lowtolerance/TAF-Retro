@@ -4,3 +4,4 @@ saves
 games/*
 !games/catalog.json
 !games/squirrel_domino.nes
+page

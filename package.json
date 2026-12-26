@@ -13,6 +13,7 @@
     "web": "node src/cli.js --web",
     "telnet": "node src/cli.js --telnet",
     "get-games": "node scripts/get-games.js",
+    "page": "node scripts/build-page.js page",
     "build": "sh scripts/build-cores.sh",
     "test": "node --test"
   },
