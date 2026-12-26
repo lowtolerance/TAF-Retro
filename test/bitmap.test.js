@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import { gameDisplay } from '../src/bitmap.js';
+const caps = {kittyGraphics:true};
+assert.equal(gameDisplay(caps),undefined);
+assert.equal(gameDisplay({...caps, encoding:'cp437'},'auto'),undefined);
+const writes = [], d = gameDisplay(caps,'auto',s => writes.push(s));
+const frame = {pixels:Uint16Array.of(0),width:1,height:1};
+assert.ok(d.show(frame,80,25));
+assert.ok(d.show(frame,90,25));
+d.clear();
+d.clear();
+assert.deepEqual(writes.map(s => s.includes('d=I')), [false,true,false,true]);

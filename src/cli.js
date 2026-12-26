@@ -12,6 +12,8 @@ import { BLOCKS } from './pixels.js';
 
 const usage = `Usage: taf-retro [folders or games] [options]
 
+  --graphics <mode> local only: text (default), auto, kitty or sixel
+  --cell <WxH>      actual pixel size of a character for Sixel (e.g. 8x16)
   --blocks <kind>   half, quadrant (default) or sextant (sharpest, if your font has it)
   --ansi            classic BBS terminal: 16 colors and CP437 blocks
   --saves <dir>     where saves go (default: saves)
@@ -23,7 +25,7 @@ const usage = `Usage: taf-retro [folders or games] [options]
 Without a folder it looks in games.`;
 let parsed;
 try {
-  parsed = parseArgs({ allowPositionals: true, options: { blocks: { type: 'string' }, ansi: { type: 'boolean' }, saves: { type: 'string', default: 'saves' }, telnet: { type: 'boolean' }, web: { type: 'boolean' },
+  parsed = parseArgs({ allowPositionals: true, options: { graphics: { type: 'string', default: 'text' }, cell: { type: 'string' }, blocks: { type: 'string' }, ansi: { type: 'boolean' }, saves: { type: 'string', default: 'saves' }, telnet: { type: 'boolean' }, web: { type: 'boolean' },
     port: { type: 'string' }, host: { type: 'string', default: '127.0.0.1' }, help: { type: 'boolean', short: 'h' } } });
 } catch (error) { console.error(`${error.message}\n\n${usage}`); process.exit(2); }
 const { values: flags, positionals } = parsed;
@@ -44,6 +46,16 @@ try {
     server.on('error', error => { console.error(error.message); process.exit(1); });
     server.listen(port, flags.host, () => console.log(`${games.length} games at telnet ${flags.host} ${server.address().port}`));
   } else {
+    if (!['text','auto','kitty','sixel'].includes(flags.graphics)) throw Error('Invalid graphics mode');
+    const [cellWidth, cellHeight] = (flags.cell ?? '').split('x').map(Number);
+    if (flags.graphics === 'sixel' && !/^[1-9]\d{0,3}x[1-9]\d{0,3}$/.test(flags.cell ?? '')) throw Error('Sixel requires --cell WxH');
+    if (process.stdout.isTTY) {
+      services.graphics = flags.graphics;
+      services.graphicsCaps = {
+        kittyGraphics: flags.graphics === 'kitty' || (flags.graphics === 'auto' && process.env.TERM === 'xterm-kitty' && !process.env.TMUX && !process.env.STY),
+        sixel: flags.graphics === 'sixel', cellWidth, cellHeight
+      };
+    }
     const terminal = stdioTransport();
     try { await play(terminal, createRetro({ games, core: loadCore, storage: folderStorage(flags.saves) }), services); } catch (error) { if (!(error instanceof Disconnected)) throw error; } finally { terminal.close(); }
   }

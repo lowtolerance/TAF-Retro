@@ -153,9 +153,24 @@ export async function playGame(ui, { game, rom, module, storage, settings, clock
     }
   }
 
+  const display = classic ? undefined : ui.services.display;
   function paint() {
     const { screen: s } = ui, frame = frames[turn] ?? core.frame;
     s.clear({ bg: ink.dark });
+    if (display) {
+      if (toast && clock() > toast.until) toast = null;
+      if (frame && !menu && !help && !toast && !rewinding && speed === 1 && settings.view === 'whole') {
+        s.hideCursor();
+        ui.flush();
+        if (display.show(frame, ui.cols, ui.rows)) {
+          ui.services.note?.('');
+          pace.sent();
+          return;
+        }
+      }
+      display.clear();
+      surface.reset();
+    }
     if (frame) {
       const full = { x: 0, y: 0, w: ui.cols, h: ui.rows }, area = settings.view === 'whole' ? fit(ui.cols, ui.rows, system.shape, frame.width, system.slack) : full, crop = cropFor(system, frame, area, settings.view);
       if (area.x > 0 && !classic) s.fill(0, 0, ui.cols, ui.rows, ' ', { bg: ink.dark });
@@ -205,6 +220,7 @@ export async function playGame(ui, { game, rom, module, storage, settings, clock
       if (end) return { reason: end, seconds };
     }
   } finally { // also when the line drops
+    try { display?.clear(); } catch {} // disconnected transport
     sound?.stop?.(); ui.services.note?.('');
     try { keep(); storage.write(files.last, core.save()); } catch {}
   }

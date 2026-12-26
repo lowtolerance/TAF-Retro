@@ -1,6 +1,6 @@
 # taf-retro
 
-Games for fourteen old consoles in a terminal, as a [TAF](https://github.com/lowtolerance/TAF) application. Every picture is colored text characters. Pick a game from the shelf and it starts running beside the list.
+Games for fourteen old consoles in a terminal, as a [TAF](https://github.com/lowtolerance/TAF) application. By default every picture is colored text characters. Pick a game from the shelf and it starts running beside the list.
 
 | System | Files | Free games included |
 | --- | --- | --- |
@@ -140,3 +140,9 @@ GPL-2.0-or-later for what is written here. `src/pixels.js`, `src/keyboard.js` an
 `scripts/build-cores.sh` has the exact revision of each and makes one change: SMS Plus GX goes by a Game Gear game's file name as well as its header. The Genesis core's license asks that people who play it over a network can get its source, so the key list (F1) links to this project.
 
 `games/catalog.json` gives each game's author, license and source. The CHIP-8 games are from the [Chip8 Community Archive](https://github.com/JohnEarnest/chip8Archive). The accuracy pictures in `test/data` are by Matt Currie (MIT).
+
+## Optional local terminal graphics (TAF 1.5 development)
+
+Use npm start -- --graphics auto for direct xterm-kitty sessions. Explicit --graphics kitty or --graphics sixel --cell 8x16 asserts terminal support. Substitute your actual font cell dimensions. Sixel needs at least 64 registers and uses native size or smaller. Kitty scales to fit. Both use raw whole frames without text-mode blending, brightness or overscan adjustments. Expect more bandwidth. Menus, zoom, notices and --ansi use text.
+
+Hosts calling play can pass graphics: 'auto' with trusted transport caps kittyGraphics or sixel (booleans), plus cellWidth and cellHeight in pixels for Sixel. No active probes. Web, shared BBS door and standalone Telnet stay text-only.
