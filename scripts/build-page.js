@@ -20,6 +20,12 @@ follow(join(root, 'src/app.js'), 'app/app.js'); follow(join(root, 'src/keyboard.
 for (const f of ['term/screen', 'term/decoder', 'session/index', 'runtime/index', 'term/cp437', 'term/width']) follow(join(taf, `${f}.js`), `taf/${f}.js`);
 const games = scan([GAMES]).filter(g => g.source && !/NC|by others/.test(g.license));
 mkdirSync(join(out, 'roms'), { recursive: true });
-for (const g of games) writeFileSync(join(out, 'roms', `${g.id}.bin`), g.load());
+// CHIP-8 games are tiny, so they share one file. pack says where in it each one is.
+const tiny = []; let at = 0;
+for (const g of games) {
+  const bytes = g.load();
+  if (g.system === 'chip8') { g.pack = [at, bytes.length]; at += bytes.length; tiny.push(bytes); } else writeFileSync(join(out, 'roms', `${g.id}.bin`), bytes);
+}
+writeFileSync(join(out, 'roms', 'tiny.bin'), Buffer.concat(tiny));
 writeFileSync(join(out, 'games.json'), JSON.stringify(games, null, 1));
 console.log(`${games.length} games in ${out}`);

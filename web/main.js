@@ -212,7 +212,7 @@ const hint = game => touch ? game?.about ?? '' : 'Enter play   F favorite   / se
 let page;
 async function start() {
   await openStore();
-  shelf = (await (await fetch('./games.json')).json()).map(g => ({ ...g, load: () => once(roms, g.id, () => fetchBytes(`./roms/${g.id}.bin`)) }));
+  shelf = (await (await fetch('./games.json')).json()).map(g => ({ ...g, load: () => g.pack ? once(roms, 'tiny', () => fetchBytes('./roms/tiny.bin')).then(all => all.slice(g.pack[0], g.pack[0] + g.pack[1])) : once(roms, g.id, () => fetchBytes(`./roms/${g.id}.bin`)) }));
   page = new Page();
   const stats = now => { const before = state; state = window.retroStats = now; if (before.playing !== now.playing || before.menu !== now.menu) { label(); page.resize(); } };
   label();
