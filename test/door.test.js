@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RATE, squeeze } from '../src/ulaw.js';
+import { GAMES, scan } from '../src/library.js';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const at = p => fileURLToPath(new URL(p, import.meta.url));
@@ -21,6 +22,7 @@ test('sound is squeezed at the right speed and loudness', () => {
 
 test('two callers share a door, with saves of their own, and only free games on the shelf', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'retro-')), mine = at('../games/zz-not-free.gb'), seen = new Map();
+  const free = scan([GAMES]).filter(g => g.source).length;
   copyFileSync(at('data/dmg-acid2.gb'), mine);
   const child = fork(at('../src/door.js'), [], { serialization: 'advanced' }), send = m => child.send(m);
   try {
@@ -35,7 +37,7 @@ test('two callers share a door, with saves of their own, and only free games on 
     }));
     send({ t: 'open', id: 1, cols: 80, rows: 25, saves: join(dir, 'one'), sound: true }); send({ t: 'open', id: 2, cols: 80, rows: 25, saves: join(dir, 'two'), colors: 16 });
     await sleep(900);
-    assert.match(got(1).text, /Squirrel Domino/); assert.doesNotMatch(got(1).text, /zz-not-free/);
+    assert.match(got(1).text, new RegExp(` ${free} games? `)); // the one added above is not counted
     for (const ch of '/domino') send({ t: 'press', id: 1, name: ch, down: true });
     send({ t: 'press', id: 1, name: 'enter', down: true }); send({ t: 'press', id: 1, name: 'enter', down: false });
     await sleep(600); const before = { ...got(1) }; await sleep(2000);

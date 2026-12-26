@@ -1,7 +1,7 @@
 {
   "name": "taf-retro",
-  "version": "0.1.0",
-  "description": "Game Boy, Game Boy Color and NES games in a terminal, as a TAF application",
+  "version": "0.2.0",
+  "description": "Games for fourteen old consoles in a terminal, as a TAF application",
   "private": true,
   "type": "module",
   "license": "GPL-2.0-or-later",

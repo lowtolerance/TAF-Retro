@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>TAF-Retro</title>
-<meta name="claude:search" content="Game Boy, Game Boy Color and NES games drawn with nothing but colored text characters. A shelf of free homebrew games with a live preview, playable with a keyboard or on-screen buttons, with sound, saves and rewind. Looks like a gray handheld console. A retro game emulator front end built on TAF, a text mode application framework.">
+<meta name="claude:search" content="Games for fourteen old consoles, from CHIP-8 and Atari to Super NES and Game Boy Advance, drawn with nothing but colored text characters. A shelf of over a hundred free homebrew games with a live preview, playable with a keyboard or on-screen buttons, with sound, saves and rewind. Looks like a gray handheld console. A retro game emulator front end built on TAF, a text mode application framework.">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <script type="importmap">{ "imports": {
   "@lowtolerance/taf/term/screen": "./taf/term/screen.js", "@lowtolerance/taf/term/decoder": "./taf/term/decoder.js",
@@ -34,6 +34,8 @@ button:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
 #round { display: flex; justify-content: flex-end; gap: 16px; transform: rotate(-16deg); }
 #round button { width: 72px; height: 72px; border-radius: 50%; background: var(--red); color: #fff; font-size: 22px; font-weight: bold; } #round button.on { background: var(--deep); }
 #round span { display: inline-block; transform: rotate(16deg); }
+#round.many { transform: none; display: grid; grid-template-columns: repeat(3, 54px); gap: 10px; } #round.many.four { grid-template-columns: repeat(2, 66px); gap: 10px 14px; }
+#round.many button { width: 100%; height: auto; aspect-ratio: 1; font-size: 18px; } #round.many span { transform: none; } #round.four button:nth-child(-n+2) { aspect-ratio: 2; border-radius: 14px; background: #6f6b6a; }
 #slim { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
 #slim button { height: 44px; border-radius: 22px; background: #8f8b84; color: #fff; font-size: 14px; } #slim button.on { background: #6c6962; }
 #slim button { background: #6f6b6a; }
@@ -52,10 +54,10 @@ button:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
 </main>
 <div id="pads">
   <div id="cross" aria-label="Direction pad"><i class="up"></i><i class="down"></i><i class="left"></i><i class="right"></i></div>
-  <div id="round"><button data-key="z"><span>B</span></button><button data-key="x"><span>A</span></button></div>
+  <div id="round"></div>
   <div id="slim"><button data-key="tab" id="select">System</button><button data-key="enter" id="begin">Play</button><button data-key="r" id="third">Favorite</button><button data-key="escape" id="fourth">Add game</button></div>
 </div>
-<input type="file" id="file" accept=".gb,.gbc,.nes" multiple hidden>
+<input type="file" id="file" multiple hidden>
 <script type="module" src="./main.js"></script>
 </body>
 </html>

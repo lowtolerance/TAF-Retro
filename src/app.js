@@ -1,10 +1,10 @@
 // The TAF application: a shelf of games with a live picture of the one you point at.
 import { Core } from './engine.js';
 import { PixelSurface } from './pixels.js';
-import { SYSTEMS, SHADES } from './systems.js';
+import { SYSTEMS, SHADES, nameFor } from './systems.js';
 import { Pace } from './link.js';
 import { playGame, cropFor, fit, names } from './player.js';
-import { HELP, ago, cut, inks, panel, spent } from './ui.js';
+import { helpFor, ago, cut, inks, panel, spent } from './ui.js';
 
 const DWELL = 250, SHOW = 25000; // how long you rest on a game before it starts, and how long it runs
 const RECORD = 'library.json', encode = v => new TextEncoder().encode(JSON.stringify(v)), decode = b => JSON.parse(new TextDecoder().decode(b));
@@ -51,7 +51,7 @@ export function createRetro({ games, core, storage, clock = () => performance.no
       try {
         const rom = await game.load(), module = await core(SYSTEMS[game.system].core);
         if (preview !== mine) return;
-        mine.core = new Core({ module, rom, name: `${game.id}.${game.system}`, options: game.system === 'gb' ? SHADES[settings.shades].options : {} });
+        mine.core = new Core({ module, rom, name: nameFor(game), options: { ...SYSTEMS[game.system].options, ...game.system === 'gb' && SHADES[settings.shades].options, ...game.options } });
         mine.core.run();
         const left = store.read(names(game).last); // where you left off, held still
         if (left && mine.core.load(left)) { mine.core.run(); mine.core.run(); mine.still = true; }
@@ -79,7 +79,7 @@ export function createRetro({ games, core, storage, clock = () => performance.no
         s.put(inside.x + (inside.w - text.length >> 1), inside.y + (inside.h >> 1), text, { fg: ink.pale, bg: ink.dark });
         return;
       }
-      const system = SYSTEMS[game.system], frame = preview.core.frame, area = fit(inside.w, inside.h, system.shape);
+      const system = SYSTEMS[game.system], frame = preview.core.frame, area = fit(inside.w, inside.h, system.shape, system.slack ? frame.width : 0, system.slack);
       area.x += inside.x; area.y += inside.y;
       surface.draw(s, { ...frame, crop: cropFor(system, frame, area) }, area, { blocks: settings.blocks, classic, quality: pace.quality, gamma: 0.7 + settings.light * 0.15 });
     }
@@ -96,9 +96,13 @@ export function createRetro({ games, core, storage, clock = () => performance.no
       s.put(1, 0, 'TAF-RETRO', { fg: ink.blue, bg, at: classic ? 0 : 1 });
       const count = `${shelf.length} game${shelf.length === 1 ? '' : 's'}`;
       s.put(cols - count.length - 1, 0, count, { fg: ink.quiet, bg });
-      const names = tabs(), long = names.reduce((n, t) => n + t.name.length + 3, 0) < cols;
+      const names = tabs(), long = names.reduce((n, t) => n + t.name.length + 3, 0) < cols, labels = names.map(t => ` ${long ? t.name : t.short ?? t.name} `);
+      // With many systems the row scrolls to keep yours in sight.
+      const width = i => labels[i].length + (long ? 1 : 0), end = labels.slice(0, tab + 2).reduce((n, _, i) => n + width(i), 1);
+      let first = 0, gone = 0; while (end - gone > cols - 3 && first < tab) gone += width(first++);
       let x = 1;
-      names.forEach((t, i) => { const text = ` ${long ? t.name : t.short ?? t.name} `; s.put(x, 1, text, i === tab ? { fg: ink.lit, bg: ink.blue } : { fg: ink.text, bg }); x += text.length + (long ? 1 : 0); });
+      if (first) { s.put(0, 1, '<', { fg: ink.quiet, bg }); }
+      for (let i = first; i < names.length; i++) { if (x + labels[i].length > cols - 2) { s.put(cols - 1, 1, '>', { fg: ink.quiet, bg }); break; } s.put(x, 1, labels[i], i === tab ? { fg: ink.lit, bg: ink.blue } : { fg: ink.text, bg }); x += width(i); }
 
       const side = tall ? 0 : Math.min(cols - 34, Math.max(36, Math.round(cols * 0.56)));
       const high = tall ? (room >= 18 ? Math.min(Math.round(cols / 2.2), room - 8) : 0) : 0;
@@ -134,7 +138,7 @@ export function createRetro({ games, core, storage, clock = () => performance.no
         const keys = toast || (ui.services.hint ? ui.services.hint(game) : cols >= 66 ? 'Enter play   F favorite   / search   Tab system   F1 keys   Q quit' : 'Enter play  / search  Tab system  Q quit');
         s.put(1, foot, cut(keys, cols - 2), { fg: toast ? ink.red : ink.quiet, bg });
       }
-      if (help) panel(s, HELP, ink, { wide: 38, foot: 'any key' });
+      if (help) panel(s, helpFor(), ink, { wide: 38, foot: 'any key' });
       s.hideCursor(); ui.flush(); pace.sent();
     }
 

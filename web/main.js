@@ -5,7 +5,7 @@ import { runApp } from '@lowtolerance/taf/runtime';
 import { EventEmitter } from 'node:events';
 import { createRetro } from './app/app.js';
 import { Keyboard } from './app/keyboard.js';
-import { systemOf, titleOf } from './app/systems.js';
+import { keysFor, systemOf, titleOf } from './app/systems.js';
 
 const $ = id => document.getElementById(id), canvas = $('screen'), ctx = canvas.getContext('2d', { alpha: false });
 const touch = matchMedia('(pointer: coarse)').matches;
@@ -25,7 +25,7 @@ function paint() {
   const { cols, rows, ch, fg, bg } = grid, dpr = Math.min(3, devicePixelRatio || 1), W = Math.round(canvas.clientWidth * dpr), H = Math.round(canvas.clientHeight * dpr);
   if (!W || !H) return;
   if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
-  if (small.width !== cols * 2 || small.height !== rows * 6) { small.width = cols * 2; small.height = rows * 6; image = sctx.createImageData(cols * 2, rows * 6); px = new Uint32Array(image.data.buffer); }
+  if (!px || small.width !== cols * 2 || small.height !== rows * 6) { small.width = cols * 2; small.height = rows * 6; image = sctx.createImageData(cols * 2, rows * 6); px = new Uint32Array(image.data.buffer); }
   const words = [], line = cols * 2;
   for (let i = 0, y = 0; y < rows; y++) for (let x = 0; x < cols; x++, i++) {
     const g = ch[i], bits = BLOCKS.get(g), b = pack(color(bg[i], SHELL)), f = bits ? pack(color(fg[i], INK)) : b;
@@ -52,15 +52,18 @@ const later = () => { if (!asked) { asked = true; requestAnimationFrame(() => { 
 // ---- the terminal this page pretends to be ----
 // Big cells for reading, small ones for playing: enough that every line of the game is drawn.
 let state = {};
-const LINES_OF = { nes: 75 }; // rows of sixths for 224 lines. A Game Boy's 144 fit 72 rows
 function size() {
-  const w = canvas.clientWidth, h = canvas.clientHeight;
+  const w = $('stage').clientWidth, h = $('stage').clientHeight, style = canvas.style;
+  style.height = style.top = style.width = style.left = '';
   if (state.playing && !state.menu) {
-    const tall = Math.min(h, w / state.system.shape) / (LINES_OF[state.system.id] ?? 72);
-    return { cols: Math.max(20, Math.min(400, Math.round(w / tall * 2))), rows: Math.max(10, Math.min(200, Math.round(h / tall))) };
+    // Only as many rows and columns as the picture needs. TAF allows 300 by 120.
+    const high = Math.min(h, Math.ceil(w / state.system.shape)), wide = Math.min(w, Math.ceil(high * state.system.shape));
+    Object.assign(style, { height: `${high}px`, top: `${h - high >> 1}px`, width: `${wide}px`, left: `${w - wide >> 1}px` });
+    const tall = high / (state.system.lines > 160 ? Math.ceil(state.system.lines / 3) : state.system.lines / 2); // sixths or halves of a cell for each line
+    return { cols: Math.max(20, Math.min(300, Math.round(wide / tall * 2))), rows: Math.max(10, Math.min(120, Math.round(high / tall))) };
   }
   const cell = Math.max(w < 700 ? 7.4 : 9, w / 150);
-  return { cols: Math.max(44, Math.floor(w / cell)), rows: Math.max(14, Math.floor(h / cell / 2)) };
+  return { cols: Math.max(44, Math.min(300, Math.floor(w / cell))), rows: Math.max(14, Math.min(120, Math.floor(h / cell / 2))) };
 }
 class Page extends EventEmitter {
   kind = 'page'; cells = true; closed = false;
@@ -114,7 +117,7 @@ const storage = {
 
 // ---- the games ----
 let shelf = [], fresh = false;
-const mine = ({ id, name, bytes }) => ({ id, title: titleOf(name), system: systemOf(name, bytes).id, about: 'Your own file. It stays in this browser.', load: () => bytes });
+const mine = ({ id, name, bytes }) => ({ id, title: titleOf(name), system: systemOf(name, bytes).id, ending: name.toLowerCase().split('.').at(-1), about: 'Your own file. It stays in this browser.', load: () => bytes });
 const games = Object.assign(() => [...shelf, ...[...own.values()].map(mine)], { changed: () => { const f = fresh; fresh = false; return f; } });
 const roms = new Map(), cores = new Map();
 const fetchBytes = async url => { const r = await fetch(url); if (!r.ok) throw new Error(`Could not load it (${r.status})`); return new Uint8Array(await r.arrayBuffer()); };
@@ -124,13 +127,13 @@ async function add(list) {
   let added = 0;
   for (const file of list) {
     const bytes = new Uint8Array(await file.arrayBuffer());
-    if (!systemOf(file.name, bytes) || bytes.length > 8 << 20) continue;
+    if (!systemOf(file.name, bytes) || bytes.length > 33 << 20) continue;
     const id = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('');
     if (!shelf.some(g => g.id === id)) { const entry = { id, name: file.name, bytes }; own.set(id, entry); put('games', id, entry); }
     added++;
   }
   fresh = true;
-  note(added ? `Added ${added} game${added === 1 ? '' : 's'}` : 'Those are not Game Boy or NES games'); setTimeout(() => note(''), 2500);
+  note(added ? `Added ${added} game${added === 1 ? '' : 's'}` : 'No game I know in there'); setTimeout(() => note(''), 2500);
 }
 const note = text => { if ($('note').textContent !== text) $('note').textContent = text; };
 $('file').addEventListener('change', e => { add([...e.target.files]); e.target.value = ''; });
@@ -155,7 +158,7 @@ addEventListener('blur', letGo);
 document.addEventListener('visibilitychange', () => { if (document.hidden) { letGo(); if (state.playing && !state.menu) keyboard.event('escape', true); } });
 
 const buzz = () => { try { navigator.vibrate?.(8); } catch {} };
-for (const b of document.querySelectorAll('[data-key]')) {
+function press(b) {
   let on = null;
   const set = down => {
     if (!!on === down) return;
@@ -166,6 +169,16 @@ for (const b of document.querySelectorAll('[data-key]')) {
   for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(n, () => set(false));
   b.addEventListener('click', () => { if (b.name === 'add') $('file').click(); });
   b.addEventListener('keydown', e => e.stopPropagation());
+}
+for (const b of document.querySelectorAll('[data-key]')) press(b);
+let round = '';
+/** The round buttons are the ones the game's own controller had. */
+function rounds(system) {
+  const id = system?.id ?? ''; if (round === id && $('round').children.length) return; round = id;
+  const keys = system && keysFor(system), all = system ? system.buttons.map(([name, bit]) => [name, [...keys].find(([, b]) => b === bit)[0]]) : [['B', 'z'], ['A', 'x']];
+  const order = all.length > 2 ? [...all.slice(all.length === 4 ? 2 : 3), ...all.slice(0, all.length === 4 ? 2 : 3)] : all;
+  $('round').className = all.length > 2 ? `many ${all.length === 4 ? 'four' : ''}` : '';
+  $('round').replaceChildren(...order.map(([name, key]) => { const b = document.createElement('button'), s = document.createElement('span'); s.textContent = name; b.dataset.key = key; b.append(s); if (name.length > 2) b.style.fontSize = '15px'; press(b); return b; }));
 }
 {
   const cross = $('cross'), on = new Set(); let id = null;
@@ -184,11 +197,11 @@ for (const b of document.querySelectorAll('[data-key]')) {
   cross.addEventListener('pointermove', e => { if (e.pointerId === id) move(e); });
   for (const n of ['pointerup', 'pointercancel']) cross.addEventListener(n, () => { id = null; want([]); });
 }
-new ResizeObserver(() => { page ? page.resize() : later(); }).observe(canvas);
+new ResizeObserver(() => { page ? page.resize() : later(); }).observe($('stage'));
 
 /** The four small buttons say what they do right now. */
 function label() {
-  const playing = state.playing;
+  const playing = state.playing; rounds(playing && !state.menu ? state.system : null);
   document.body.classList.toggle('playing', !!playing);
   const set = (id, text, key) => { const b = $(id); if (b.textContent !== text) b.textContent = text; b.name = key; };
   set('select', playing ? 'Select' : 'System', 'tab'); set('begin', playing ? 'Start' : 'Play', 'enter');

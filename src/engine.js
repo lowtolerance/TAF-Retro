@@ -13,7 +13,6 @@ export function memoryStorage() {
 
 export class Core {
   #x; #heap; #state = 0; #stateSize = 0; #ram = 0; #ramSize = 0;
-  frame = null;   // { pixels, width, height, pitch }, valid until the next run
   frames = 0;
 
   /** module: a compiled core. rom: the game's bytes. options: the core's own settings, by name. */
@@ -44,11 +43,13 @@ export class Core {
   run(one = 0, two = 0) {
     const fresh = this.#x.run(one, two);
     this.frames++;
-    if (fresh || !this.frame) {
-      const width = this.#x.width(), height = this.#x.height(), pitch = this.#x.pitch() >> 1;
-      if (width) this.frame = { pixels: new Uint16Array(this.#x.memory.buffer, this.#x.picture(), pitch * height), width, height, pitch };
-    }
     return !!fresh;
+  }
+
+  /** { pixels, width, height, pitch }, or null before the first picture. Use it before the core does anything else. */
+  get frame() {
+    const width = this.#x.width(), height = this.#x.height(), pitch = this.#x.pitch() >> 1;
+    return width ? { pixels: new Uint16Array(this.#x.memory.buffer, this.#x.picture(), pitch * (height - 1) + width), width, height, pitch } : null;
   }
 
   /** The sound of the last frame: left and right by turns, 16 bits. */

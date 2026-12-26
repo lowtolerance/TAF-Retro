@@ -4,13 +4,14 @@ import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GAMES, scan } from '../src/library.js';
+import { SYSTEMS } from '../src/systems.js';
 
 const out = process.argv[2];
 if (!out) { console.error('Name a folder to write to.'); process.exit(2); }
 const root = fileURLToPath(new URL('..', import.meta.url)), taf = fileURLToPath(new URL('.', import.meta.resolve('@lowtolerance/taf')));
 const put = (from, to) => { mkdirSync(dirname(join(out, to)), { recursive: true }); cpSync(from, join(out, to)); };
 for (const f of ['index.html', 'main.js', 'shims.js']) put(join(root, 'web', f), f);
-for (const f of ['gambatte', 'fceumm']) put(join(root, `cores/${f}.wasm`), `cores/${f}.wasm`);
+for (const f of new Set(Object.values(SYSTEMS).map(s => s.core))) put(join(root, `cores/${f}.wasm`), `cores/${f}.wasm`);
 const seen = new Set(), follow = (file, to) => { // the modules the page really loads
   if (seen.has(to)) return; seen.add(to); put(file, to);
   for (const [, name] of readFileSync(file, 'utf8').matchAll(/(?:from|import)\s*'(\.[^']+)'/g)) follow(join(dirname(file), name), join(dirname(to), name));

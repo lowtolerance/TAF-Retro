@@ -1,23 +1,19 @@
 // Playing one game: time, buttons, saves, and the menu over the picture.
 import { Core, PAD } from './engine.js';
 import { BLOCKS, PixelSurface } from './pixels.js';
-import { SYSTEMS, SHADES } from './systems.js';
+import { SYSTEMS, SHADES, keysFor, nameFor } from './systems.js';
 import { Pace } from './link.js';
-import { HELP, ago, inks, panel } from './ui.js';
+import { helpFor, ago, inks, panel } from './ui.js';
 
-const KEYS = {
-  up: PAD.up, w: PAD.up, down: PAD.down, s: PAD.down, left: PAD.left, a: PAD.left, right: PAD.right, d: PAD.right,
-  x: PAD.a, k: PAD.a, ' ': PAD.a, z: PAD.b, j: PAD.b, enter: PAD.start, tab: PAD.select, backspace: PAD.select,
-};
 const MOVES = PAD.up | PAD.down | PAD.left | PAD.right;
 const SPEEDS = [1, 2, 4], VIEWS = ['whole', 'top', 'middle', 'bottom'], SLOTS = 4;
-const MARK_EVERY = 20, MARKS = 60; // rewind: a third of a second a step, twenty seconds in all
+const REWIND = 1200, MARKS = 60, MARK_BYTES = 12 << 20; // rewind: twenty seconds, in steps as fine as the memory allows
 
 /** The largest area of this shape, preferring one where every game pixel gets the same width. */
-export function fit(cols, rows, shape, across = 0) {
+export function fit(cols, rows, shape, across = 0, slack = 1.2) {
   let w = Math.max(1, Math.min(cols, Math.round(rows * 2 * shape)));
   const even = across && Math.floor(w * 2 / across) * across / 2;
-  if (even && w < even * 1.2) w = even;
+  if (even && w < even * slack) w = even;
   const h = Math.max(1, Math.min(rows, Math.round(w / 2 / shape)));
   return { x: cols - w >> 1, y: rows - h >> 1, w, h };
 }
@@ -38,12 +34,13 @@ export const names = game => ({ battery: `${game.id}.srm`, last: `${game.id}.las
  */
 export async function playGame(ui, { game, rom, module, storage, settings, clock = () => performance.now(), pace }) {
   const { keyboard, sound, link, colors, stats, paints = 30 } = ui.services, classic = colors === 16, ink = inks(classic);
-  const system = SYSTEMS[game.system], plain = game.system === 'gb', files = names(game);
+  const system = SYSTEMS[game.system], KEYS = keysFor(system), plain = game.system === 'gb', files = names(game);
   const shades = () => plain ? SHADES[settings.shades % SHADES.length].options : {};
-  const core = new Core({ module, rom, name: `${game.id}.${game.system}`, options: shades() });
+  const core = new Core({ module, rom, name: nameFor(game), options: { ...system.options, ...shades(), ...game.options } });
   const surface = new PixelSurface();
   pace ??= new Pace(link, clock); // one count of what is on its way, however many screens share the line
   const frames = [null, null]; // copies of the last two, to blend
+  const markLimit = { count: MARKS, every: REWIND / MARKS };
   const marks = [], held = new Map(), down = new Set(); // held: button -> frame it comes up again
   let speed = 1, menu = null, help = false, toast = null, latched = 0, rewinding = false, stepped = 0, sinceMark = 0, turn = 0, seconds = 0;
   let saved = storage.read(files.battery);
@@ -71,16 +68,19 @@ export async function playGame(ui, { game, rom, module, storage, settings, clock
   }
   function rewind() { const mark = marks.pop(); if (!mark) { rewinding = false; return say('No more to rewind'); } core.load(mark); step(0); sinceMark = 0; say('Rewind'); }
 
+  // A keypad key that is also a direction or a button counts once, as that.
+  const pads = () => { let bits = 0; if (system.keypad) { for (const name of down) if (!KEYS.has(name) && name.length === 1) bits |= 1 << system.keypad.indexOf(name) & 0xffff; for (const [name, until] of tapped) if (core.frames < until) bits |= 1 << system.keypad.indexOf(name); else tapped.delete(name); } return bits; };
+  const tapped = new Map(), onPad = name => name.length === 1 && !!system.keypad?.includes(name) && !KEYS.has(name);
   function buttons() {
     let bits = latched;
-    for (const name of down) bits |= KEYS[name] ?? 0;
+    for (const name of down) bits |= KEYS.get(name) ?? 0;
     for (const [bit, until] of held) if (core.frames < until) bits |= bit; else held.delete(bit);
     if (bits & PAD.left && bits & PAD.right) bits &= ~(PAD.left | PAD.right); // no real pad can do this, and some games break
     if (bits & PAD.up && bits & PAD.down) bits &= ~(PAD.up | PAD.down);
     return bits;
   }
   function step(bits) {
-    if (!core.run(bits)) return;
+    if (!core.run(bits, pads())) return;
     const f = core.frame, to = turn ^= 1;
     if (frames[to]?.pixels.length !== f.pixels.length) frames[to] = { ...f, pixels: f.pixels.slice() }; else { frames[to].pixels.set(f.pixels); Object.assign(frames[to], { width: f.width, height: f.height, pitch: f.pitch }); }
   }
@@ -109,7 +109,7 @@ export async function playGame(ui, { game, rom, module, storage, settings, clock
     if (row.id === 'load') loadSlot();
     if (row.id === 'reset') { core.reset(); marks.length = 0; }
   }
-  const letGo = () => { down.clear(); held.clear(); latched = 0; rewinding = false; };
+  const letGo = () => { down.clear(); held.clear(); tapped.clear(); latched = 0; rewinding = false; };
 
   function key(name, isDown, ctrl = false) { // isDown is undefined when a terminal reports only presses
     if (name.length === 1) name = name.toLowerCase();
@@ -132,12 +132,13 @@ export async function playGame(ui, { game, rom, module, storage, settings, clock
     if (name === 'f1' || name === '?') { letGo(); help = true; return; }
     if (name === 'f2') return void saveSlot();
     if (name === 'f3') return void loadSlot();
+    if (onPad(name)) { if (isDown) down.add(name); else tapped.set(name, core.frames + 8); return; } // before the shortcuts: a game may need R or F
     if (name === 'r') { if (isDown) rewinding = true; rewind(); stepped = clock(); return; }
     if (name === 'f') { speed = speed === 1 ? 4 : 1; return; }
     if (name === 'v') { settings.view = choose(VIEWS, settings.view, 1); surface.reset(); say(settings.view === 'whole' ? 'Whole picture' : `Closer: ${settings.view}`); return; }
     if (name === 'g') { settings.light = settings.light % 5 + 1; say(`Brightness ${settings.light}`); return; }
     if (name === 'm' && sound) { settings.mute = !settings.mute; say(settings.mute ? 'Sound off' : 'Sound on'); return; }
-    const bit = KEYS[name];
+    const bit = KEYS.get(name);
     if (!bit) return;
     if (isDown) { down.add(name); return; }
     // No releases. A tap is one short press, and a held key repeats it. In the other mode a
@@ -156,7 +157,7 @@ export async function playGame(ui, { game, rom, module, storage, settings, clock
     const { screen: s } = ui, frame = frames[turn] ?? core.frame;
     s.clear({ bg: ink.dark });
     if (frame) {
-      const full = { x: 0, y: 0, w: ui.cols, h: ui.rows }, area = settings.view === 'whole' ? fit(ui.cols, ui.rows, system.shape, frame.width) : full, crop = cropFor(system, frame, area, settings.view);
+      const full = { x: 0, y: 0, w: ui.cols, h: ui.rows }, area = settings.view === 'whole' ? fit(ui.cols, ui.rows, system.shape, frame.width, system.slack) : full, crop = cropFor(system, frame, area, settings.view);
       if (area.x > 0 && !classic) s.fill(0, 0, ui.cols, ui.rows, ' ', { bg: ink.dark });
       surface.draw(s, { ...frame, before: paints < 50 && frames[turn ^ 1]?.pixels, crop }, area, { blocks: settings.blocks, classic, quality: pace.quality, gamma: 0.7 + settings.light * 0.15 });
     }
@@ -165,7 +166,7 @@ export async function playGame(ui, { game, rom, module, storage, settings, clock
     ui.services.note?.(menu || help ? '' : note);
     if (note && !ui.services.note && !menu && !help) s.put(1, ui.rows - 1, ` ${note} `, { fg: ink.lit, bg: ink.red });
     if (menu) panel(s, [{ text: game.title, title: true }, { text: '', title: true }, ...rows().map((r, i) => ({ ...r, on: i === menu.at }))], ink, { wide: 38, foot: 'arrows, Enter, Esc' });
-    if (help) panel(s, HELP, ink, { wide: 38, foot: 'any key' });
+    if (help) panel(s, helpFor(system), ink, { wide: 38, foot: 'any key' });
     s.hideCursor(); ui.flush(); pace.sent();
   }
 
@@ -182,7 +183,10 @@ export async function playGame(ui, { game, rom, module, storage, settings, clock
         for (let i = 0; i < speed; i++) {
           step(buttons()); ran = true;
           if (sound && !settings.mute && speed === 1) sound.push(core.sound, core.rate);
-          if (++sinceMark >= MARK_EVERY) { sinceMark = 0; marks.push(core.save()); if (marks.length > MARKS) marks.shift(); }
+          if (++sinceMark >= markLimit.every) {
+            sinceMark = 0; const mark = core.save(); marks.push(mark); if (marks.length > markLimit.count) marks.shift();
+            markLimit.count = Math.max(8, Math.min(MARKS, Math.floor(MARK_BYTES / mark.length))); markLimit.every = Math.min(60, Math.round(REWIND / markLimit.count));
+          }
         }
         seconds += 1 / core.fps;
       }

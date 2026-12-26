@@ -1,6 +1,7 @@
 // The look: a gray plastic shell, a dark screen lens, dark red buttons and blue lettering.
 import { rgb } from '@lowtolerance/taf/term/screen';
 import { dim } from './pixels.js';
+import { buttonHelp } from './systems.js';
 
 const paint = (color, index) => ({ color, index });
 const INK = {
@@ -31,12 +32,15 @@ export function panel(s, rows, ink, { foot = '', wide = 0, scroll = null } = {})
   return { x, y, w, h, top };
 }
 
-export const HELP = [
-  { text: 'BUTTONS', title: true },
-  { text: 'Direction pad', value: 'arrows or W A S D' }, { text: 'A', value: 'X, K or Space' }, { text: 'B', value: 'Z or J' }, { text: 'Start', value: 'Enter' }, { text: 'Select', value: 'Tab or Backspace' },
+/** All the keys. In a game the buttons are the ones that system has. */
+export const helpFor = system => [
+  { text: system ? `${system.name.toUpperCase()} BUTTONS` : 'BUTTONS', title: true },
+  { text: 'Direction pad', value: 'arrows or W A S D' }, ...buttonHelp(system ?? { buttons: [['B'], ['A']] }), { text: 'Start', value: 'Enter' }, { text: 'Select', value: 'Tab or Backspace' },
+  ...system?.keypad ? [{ text: 'Keypad', value: '1-4, Q-R, A-F, Z-V' }] : [],
   { text: '', title: true }, { text: 'WHILE PLAYING', title: true },
-  { text: 'Menu', value: 'Esc' }, { text: 'Save, load', value: 'F2, F3' }, { text: 'Rewind', value: 'R' }, { text: 'Fast forward', value: 'F' }, { text: 'Closer view', value: 'V' },
+  { text: 'Menu', value: 'Esc' }, { text: 'Save, load', value: 'F2, F3' }, ...system?.keypad ? [] : [{ text: 'Rewind', value: 'R' }, { text: 'Fast forward', value: 'F' }, { text: 'Closer view', value: 'V' }],
   { text: 'Brightness', value: 'G' }, { text: 'Mute', value: 'M' }, { text: 'Block size', value: 'Ctrl+B' }, { text: 'Leave', value: 'Ctrl+X' },
+  { text: '', title: true }, { text: 'github.com/lowtolerance/TAF-Retro', title: true, quiet: true },
 ];
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export const spent = seconds => seconds < 60 ? 'under a minute' : seconds < 5400 ? plural(Math.round(seconds / 60), 'minute') : `${(seconds / 3600).toFixed(1).replace('.0', '')} hours`;

@@ -8,7 +8,7 @@ import { SYSTEMS, systemOf, titleOf } from './systems.js';
 
 const here = p => fileURLToPath(new URL(p, import.meta.url));
 export const GAMES = here('../games'), CATALOG = here('../games/catalog.json');
-const ENDINGS = new RegExp(`\\.(${[...new Set(Object.values(SYSTEMS).flatMap(s => s.files))].join('|')})$`, 'i'), LARGEST = 8 << 20;
+const ENDINGS = new RegExp(`\\.(${[...new Set(Object.values(SYSTEMS).flatMap(s => s.files))].join('|')})$`, 'i'), LARGEST = 33 << 20;
 
 const compiled = new Map();
 /** A compiled emulator. Every caller shares the code and has memory of their own. */
@@ -52,8 +52,8 @@ export function scan(paths) {
     try {
       const file = open(path), system = file && systemOf(file.name, file.bytes);
       if (!system) continue;
-      const hash = createHash('sha256').update(file.bytes).digest('hex'), id = hash.slice(0, 16), { title, by, license, about, source } = notes.get(hash) ?? {};
-      if (!found.has(id)) found.set(id, { id, title: title ?? titleOf(basename(path)), system: system.id, size: file.bytes.length, by, license, about, source, load: () => open(path).bytes });
+      const hash = createHash('sha256').update(file.bytes).digest('hex'), id = hash.slice(0, 16), { title, by, license, about, source, options } = notes.get(hash) ?? {};
+      if (!found.has(id)) found.set(id, { id, title: title ?? titleOf(basename(path)), system: system.id, ending: file.name.toLowerCase().split('.').at(-1), size: file.bytes.length, by, license, about, source, options, load: () => open(path).bytes });
     } catch {} // an unreadable file is not a game
   }
   return [...found.values()];
