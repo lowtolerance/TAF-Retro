@@ -9,7 +9,8 @@ for (const [id, system] of Object.entries(SYSTEMS)) system.id = id;
 
 /** What the four grays of a plain Game Boy look like. */
 export const SHADES = [
-  { name: 'Pocket gray', options: { gambatte_gb_colorization: 'internal', gambatte_gb_internal_palette: 'GB - Pocket' } },
+  { name: 'Gray', options: { gambatte_gb_colorization: 'disabled' } },
+  { name: 'Pocket', options: { gambatte_gb_colorization: 'internal', gambatte_gb_internal_palette: 'GB - Pocket' } },
   { name: 'Pea green', options: { gambatte_gb_colorization: 'internal', gambatte_gb_internal_palette: 'GB - DMG' } },
   { name: 'Backlight', options: { gambatte_gb_colorization: 'internal', gambatte_gb_internal_palette: 'GB - Light' } },
   { name: 'As on a Color', options: { gambatte_gb_colorization: 'GBC' } },
