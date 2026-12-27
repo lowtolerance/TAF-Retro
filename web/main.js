@@ -350,14 +350,16 @@ async function start() {
     if ($('pixels').getAttribute('aria-pressed') !== String(display.enabled)) updateMode();
   };
   label();
+  let destination = /^\/retro(?:\/|$)/.test(location.pathname) ? location.pathname : undefined;
   for (;;) { // leaving the shelf brings it back: a page has nowhere else to go
     const session = new TerminalSession(page, { mouse: true });
     // In-process rendering is independent of TAF's network cell transport budget.
-    const end = await runApp(session, createRetro({ games, core, storage }), {
+    const end = await runApp(session, createRetro({ games, core, storage, destination }), {
       keyboard, sound, display, previewDisplay, blocks: 'sextant', paints: 60, link: { maxFPS: 60 },
       stats, note, browser: true, touch, ...(touch && { hint }),
     });
     input.reset();
+    destination = undefined;
     if (page.closed) return end;
     visible = null;
     page.close(); page = new Page();

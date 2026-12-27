@@ -19,7 +19,7 @@ const order = new Intl.Collator('en', { numeric: true });
  * core(name) returns the compiled emulator. storage(ui) keeps this caller's saves.
  * A host can grant keyboard, link, sound/audio, colors, blocks, previews, paints and stats.
  */
-export function createRetro({ games, core, storage, clock = () => performance.now() }) {
+export function createRetro({ games, core, storage, destination, clock = () => performance.now() }) {
   return async function retro(ui) {
     const { keyboard, link, colors, stats, paints = 30, blocks } = ui.services;
     const classic = colors === 16 || ui.capabilities?.encoding === 'cp437' || ui.capabilities?.color === 16;
@@ -49,11 +49,11 @@ export function createRetro({ games, core, storage, clock = () => performance.no
     function categories() {
       const systems = new Set(all.map(g => g.system));
       return [
-        { name: 'All', of: () => true },
+        { id: 'all', name: 'All', of: () => true },
         ...Object.values(SYSTEMS).filter(s => systems.has(s.id))
-          .map(s => ({ name: s.name, short: s.short, of: g => g.system === s.id })),
-        { name: 'Favorites', short: 'Fav', of: g => known(g).favorite },
-        { name: 'Recent', of: g => known(g).last, by: (a, b) => known(b).last - known(a).last },
+          .map(s => ({ id: s.id, name: s.name, short: s.short, of: g => g.system === s.id })),
+        { id: 'favorites', name: 'Favorites', short: 'Fav', of: g => known(g).favorite },
+        { id: 'recent', name: 'Recent', of: g => known(g).last, by: (a, b) => known(b).last - known(a).last },
       ];
     }
     let tabs = categories();
@@ -196,7 +196,18 @@ export function createRetro({ games, core, storage, clock = () => performance.no
       layout = shelfLayout(ui.cols, ui.rows);
       surface.reset(); rested = clock();
       if (end?.reason === 'left') return 'left';
-      pointer = ui.openPointer?.();
+      // Select only a shelf or an already listed title. A link never
+    // supplies a filename or implicitly starts the emulator.
+    const path = destination ?? ui.services.destination;
+    if (path != null && path !== '/retro') {
+      const match = typeof path === 'string' && /^\/retro\/(game\/)?([a-z0-9][a-z0-9_-]{0,63})$/.exec(path);
+      const rows = match?.[1] ? shelf : tabs;
+      const hits = match ? rows.filter(item => item.id === match[2]) : [];
+      if (hits.length !== 1) toast = 'Destination unavailable';
+      else if (match[1]) move(shelf.indexOf(hits[0]));
+      else change(tabs.indexOf(hits[0]));
+    }
+    pointer = ui.openPointer?.();
     }
 
     async function press(name, ctrl, text) {
@@ -259,6 +270,17 @@ export function createRetro({ games, core, storage, clock = () => performance.no
       return press(hit.action);
     }
 
+    // Select only a shelf or an already listed title. A link never
+    // supplies a filename or implicitly starts the emulator.
+    const path = destination ?? ui.services.destination;
+    if (path != null && path !== '/retro') {
+      const match = typeof path === 'string' && /^\/retro\/(game\/)?([a-z0-9][a-z0-9_-]{0,63})$/.exec(path);
+      const rows = match?.[1] ? shelf : tabs;
+      const hits = match ? rows.filter(item => item.id === match[2]) : [];
+      if (hits.length !== 1) toast = 'Destination unavailable';
+      else if (match[1]) move(shelf.indexOf(hits[0]));
+      else change(tabs.indexOf(hits[0]));
+    }
     pointer = ui.openPointer?.();
     try {
       for (;;) {
