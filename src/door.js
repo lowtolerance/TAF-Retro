@@ -3,7 +3,7 @@
 // the board. The messages are the ones TAF-DOOM uses, plus 'stream' for sound that never stops.
 //
 // From the board, each with the caller's id:
-//   { t: 'open', id, cols, rows, saves, maxFPS?, colors?, blocks?, sound? }   colors: 16 for classic terminals
+//   { t: 'open', id, cols, rows, saves, destination, maxFPS?, colors?, blocks?, sound? }   colors: 16 for classic terminals
 //   { t: 'key', id, key }                a TAF key event, from a terminal that reports presses only
 //   { t: 'press', id, name, down }       a key going down or up, where the terminal can tell
 //   { t: 'resize', id, cols, rows }
@@ -11,7 +11,7 @@
 //   { t: 'heard', id }                   the caller's terminal answered a probe
 //   { t: 'close', id }
 // To the board:
-//   { t: 'ready' }
+//   { t: 'ready', destinations: true }
 //   { t: 'frame', id, cols, rows, ch, fg, bg, at }   ch holds code points, 0 for the rest of a wide one
 //   { t: 'probe', id }                   ask the terminal to answer once it has drawn everything so far
 //   { t: 'stream', id, rate, data }      the next piece of sound: one channel, mu-law, a byte a sample
@@ -35,7 +35,7 @@ const callers = new Map(), free = scan(GAMES).filter(g => g.source), ids = new S
 const games = [...free, ...process.env.RETRO_GAMES ? scan(process.env.RETRO_GAMES).filter(g => !ids.has(g.id)) : []];
 const send = message => { if (process.connected) process.send(message, () => {}); };
 
-async function open({ id, cols, rows, saves, maxFPS, colors, blocks, sound, rgb565 }) {
+async function open({ id, cols, rows, saves, destination, maxFPS, colors, blocks, sound, rgb565 }) {
   if (callers.has(id)) return;
   const transport = new MemoryTransport({ cols, rows, cells: true }), keyboard = new Keyboard();
   // The in-process cell grid is IPC, not the physical display. Without
@@ -82,7 +82,7 @@ async function open({ id, cols, rows, saves, maxFPS, colors, blocks, sound, rgb5
   callers.get(id).fallback = () => { enabled = false; display.clear(); };
   const services = { ...(enabled && { display }), keyboard, link, blocks, ...(colors && { colors }), ...(sound && { sound: squeeze(data => send({ t: 'stream', id, rate: RATE, data })) }) };
   let end;
-  try { end = await runApp(new TerminalSession(transport), createRetro({ games, core: loadCore, storage: folderStorage(saves), clock }), services); }
+  try { end = await runApp(new TerminalSession(transport), createRetro({ games, destination, core: loadCore, storage: folderStorage(saves), clock }), services); }
   catch (error) { end = error instanceof Disconnected ? { reason: 'closed' } : { reason: 'error', error }; }
   callers.delete(id); transport.close();
   send({ t: 'end', id, reason: end.reason, ...(end.error && { error: String(end.error.message) }) });
@@ -108,4 +108,4 @@ process.on('message', message => {
   else if (message.t === 'close') transport.close();
 });
 process.on('disconnect', () => process.exit()); // the board is gone
-send({ t: 'ready' });
+send({ t: 'ready', destinations: true });
