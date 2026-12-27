@@ -94,7 +94,12 @@ process.on('message', message => {
   if (!caller) return;
   const { transport, keyboard, link } = caller;
   if (message.t === 'key') transport.send(message.key);
-  else if (message.t === 'press') keyboard.event(message.name, message.down);
+  else if (message.t === 'press') {
+    const text = message.text;
+    const key = message.down && typeof text === 'string' && text.length <= 256 &&
+      !/[\x00-\x1f\x7f-\x9f\ud800-\udfff]/u.test(text) ? {text} : undefined;
+    keyboard.event(message.name, message.down, false, false, key);
+  }
   else if (message.t === 'resize') transport.resize(message.cols, message.rows);
   else if (message.t === 'textOnly') caller.fallback();
   else if (message.t === 'link' && Number.isInteger(message.maxFPS) && message.maxFPS >= 1 && message.maxFPS <= 60) link.maxFPS = message.maxFPS;

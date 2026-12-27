@@ -35,9 +35,13 @@ export function keyReports({press,chord,expire,blur,clock=globalThis,delay=50,na
       if (down.delete(id) && ![...down.values()].includes(name)) press(name,false);
       return '';
     }
+    if (key.name==='text') {
+      if (key.text) { press('text',true,key); press('text',false); }
+      return '';
+    }
     if (down.has(id) || down.size>=64) return '';
     const name=(key.baseKey ?? key.ch ?? key.name).replace(/^(left|right)(shift|ctrl|alt|super|hyper|meta)$/, '$2');
-    if (key.name==='text' || name.length>16 || ((key.super || key.hyper || key.meta) && !['super','hyper','meta'].includes(name))) return '';
+    if (name.length>16 || ((key.super || key.hyper || key.meta) && !['super','hyper','meta'].includes(name))) return '';
     if (key.ctrl && ['x','b','c'].includes(name)) { chord(name); return ''; }
     if (![...down.values()].includes(name)) press(name,true,key);
     down.set(id,name);

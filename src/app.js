@@ -199,7 +199,7 @@ export function createRetro({ games, core, storage, clock = () => performance.no
       pointer = ui.openPointer?.();
     }
 
-    async function press(name, ctrl) {
+    async function press(name, ctrl, text) {
       if (name === 'f12' || ctrl && name === 'x') return 'left';
       if (help !== null) {
         const page = Math.max(1, ui.rows - 2);
@@ -219,8 +219,8 @@ export function createRetro({ games, core, storage, clock = () => performance.no
         return 'left';
       }
       if (typing) {
-        if (name === 'backspace') query = query.slice(0, -1);
-        else if (name.length === 1 && query.length < 40) query += name;
+        if (name === 'backspace') query = [...query].slice(0,-1).join('');
+        else if (text || [...name].length === 1) query = [...(query + (text || name))].slice(0,40).join('');
         else return;
         return sort(null);
       }
@@ -289,7 +289,7 @@ export function createRetro({ games, core, storage, clock = () => performance.no
         for (const k of keyboard?.take() ?? []) {
           if (!k.down) { if (repeat?.name === k.name) repeat = null; continue; }
           repeat = /^(up|down|pageup|pagedown|backspace)$/.test(k.name) ? { name: k.name, next: clock() + 350 } : null;
-          const end = await press(k.name);
+          const end = await press(k.name, k.ctrl, k.key?.text);
           if (end) return { reason: end };
           if (batch !== launches) break;
         }

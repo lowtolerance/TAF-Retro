@@ -177,7 +177,7 @@ test('Kitty layout, modifiers and composed text cannot leak into game commands',
     send('\x1b[97;;'+'97:'.repeat(180)+'97u\x1b[97;;27u');
     send('\x1b[57441;2u\x1b[57447;2u\x1b[57441;2:3u\x1b[O');
     const events=ui.services.keyboard.take();
-    assert.deepEqual(events.map(k=>[k.name,k.down]),[['w',true],['w',false],['shift',true],['shift',false]]);
+    assert.deepEqual(events.map(k=>[k.name,k.down]),[['w',true],['w',false],['text',true],['text',false],['shift',true],['shift',false]]);
     const {key}=events[0];
     assert.equal(key.capsLock && key.numLock,true);
     assert.equal(key.text,'e\u0301😀😀');
