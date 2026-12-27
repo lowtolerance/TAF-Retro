@@ -38,7 +38,9 @@ const send = message => { if (process.connected) process.send(message, () => {})
 async function open({ id, cols, rows, saves, maxFPS, colors, blocks, sound, rgb565 }) {
   if (callers.has(id)) return;
   const transport = new MemoryTransport({ cols, rows, cells: true }), keyboard = new Keyboard();
-  const link = { maxFPS: Number.isInteger(maxFPS) && maxFPS >= 1 && maxFPS <= 60 ? maxFPS : undefined, busy: false, heard: 0, since: 0, probe: () => send({ t: 'probe', id }) };
+  // The in-process cell grid is IPC, not the physical display. Without
+  // a board-supplied limit keep the original door cadence and shown ACKs.
+  const link = { maxFPS: Number.isInteger(maxFPS) && maxFPS >= 1 && maxFPS <= 60 ? maxFPS : 30, busy: false, heard: 0, since: 0, probe: () => send({ t: 'probe', id }) };
   transport.write = grid => {
     const ch = Uint32Array.from(grid.ch, c => c ? c.codePointAt(0) : 0);
     link.busy = true; link.since = performance.now();
