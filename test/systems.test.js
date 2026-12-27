@@ -5,7 +5,7 @@ import { loadCore, scan, GAMES } from '../src/library.js';
 import { SYSTEMS, buttonHelp, keysFor, nameFor, systemOf } from '../src/systems.js';
 import { CARTRIDGES } from './data/cartridges.js';
 
-const start = async (id, rom, more = {}) => new Core({ module: await loadCore(SYSTEMS[id].core), rom, name: nameFor({ id: 'test', system: id, ...more }), options: more.options });
+const start = async (id, rom, more = {}) => new Core({ module: await loadCore(SYSTEMS[id].core), rom, name: nameFor({ id: 'test', system: id, ...more }), options: { ...SYSTEMS[id].options, ...more.options } });
 const middle = ({ frame: f }, x = f.width >> 1, y = f.height >> 1) => f.pixels[f.pitch * y + x];
 
 for (const [id, rom] of Object.entries(CARTRIDGES)) test(`${SYSTEMS[id].name}: starts, draws, and hears a button`, async () => {
@@ -33,7 +33,7 @@ test('every button of every system has a key, and no key does two things', () =>
   for (const s of Object.values(SYSTEMS)) {
     const keys = keysFor(s), bits = new Set(keys.values());
     for (const [name, bit] of s.buttons) assert.ok(bits.has(bit), `${s.name} ${name}`);
-    assert.equal(keys.size, 11 + buttonHelp(s).reduce((n, h) => n + h.value.split(/, | or /).length, 0), s.name);
+    assert.equal(keys.size, 11 + (s.secondPad?.length ?? 0) + buttonHelp(s).reduce((n, h) => n + h.value.split(/, | or /).length, 0), s.name);
     if (!s.keypad) for (const key of 'rfvgmp') assert.ok(!keys.has(key), `${s.name} takes the ${key} shortcut`);
   }
 });
@@ -44,4 +44,38 @@ test('the free games start, with the settings each one needs', async () => {
     for (let i = 0; i < 400; i++) { c.run(i % 60 < 6 ? PAD.start | PAD.a : 0); if (i % 40 === 0) for (const v of c.frame.pixels) seen.add(v); }
     assert.ok(seen.size > 1, g.title);
   }
+});
+
+test('all 14 Virtual Boy controls reach their hardware positions on both pads', async () => {
+  const c = await start('vb', CARTRIDGES.vb);
+  const keys = keysFor(SYSTEMS.vb);
+  const read = key => {
+    for (let i = 0; i < 6; i++) c.run(keys.get(key));
+    const { pixels, pitch } = c.frame;
+    return Array.from({ length: 7 }, (_, i) => pixels[(112 + i) * pitch + 192]);
+  };
+  const idle = read();
+  assert.deepEqual([c.frame.width, c.frame.height], [384, 224]);
+  const buttons = ['x', 'z', 'e', 'q', 'i', 'l', 'right', 'left', 'down', 'up', 'enter', 'tab', 'j', 'k'];
+  const seen = new Set();
+  for (const [i, button] of buttons.entries()) {
+    const pixels = read(button);
+    assert.notEqual(pixels[i >> 1], idle[i >> 1], button);
+    seen.add(pixels.join());
+    assert.deepEqual(read(), idle);
+  }
+  assert.equal(seen.size, 14);
+});
+
+test('Pokémon mini EEPROM persists per cartridge, separate from the host file system', async () => {
+  const first = await start('min', CARTRIDGES.min), second = await start('min', CARTRIDGES.min);
+  const memory = first.battery;
+  assert.equal(memory.length, 8192);
+  memory[11] ^= 255;
+  first.battery = memory;
+  first.run();
+  assert.equal(first.battery[11], memory[11]);
+  assert.notEqual(second.battery[11], memory[11]);
+  second.battery = first.battery;
+  assert.equal(second.battery[11], memory[11]);
 });

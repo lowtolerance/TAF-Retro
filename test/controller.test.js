@@ -149,3 +149,21 @@ test('a simulated pad can launch, play, pause and leave through a TAF cell sessi
   assert.equal(end.reason, 'left');
   assert.equal(expected.length, 0);
 });
+
+test('the second Virtual Boy pad follows the right stick independently and releases in menus', t => {
+  const { input, state, frame, take, pad } = fixture(t);
+  Object.assign(state, { playing: true, system: SYSTEMS.vb });
+  pad.axes = [-1, 0, 1, -1];
+  assert.deepEqual(frame(0), ['+z', '+left', '+i', '+l']);
+  pad.axes = [0, 0, -1, 1];
+  assert.deepEqual(frame(), ['-z', '-left', '-i', '-l', '+j', '+k']);
+  state.menu = true;
+  input.reset();
+  assert.deepEqual(take(), ['-j', '-k']);
+  pad.axes = [0, 0, 1, 0];
+  assert.deepEqual(frame(), []);
+  state.menu = false;
+  state.system = SYSTEMS.nes;
+  pad.axes = [0, 0, -1, 0];
+  assert.deepEqual(frame(), []);
+});

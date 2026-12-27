@@ -78,7 +78,8 @@ function controller(s, x, y, system, ink) {
 
 function controls(s, box, system, ink) {
   const keys = buttonHelp(system).map(({ text, value }) => [text, value]);
-  const rows = [['Move', 'Arrows / WASD'], ...keys, ['Start / Select', 'Enter / Tab'], ['Menu', 'Esc']];
+  const rows = [['Move', 'Arrows / WASD'], ...keys, ...system.secondPad ? [['Right pad', 'I J K L']] : [],
+    [system.id === 'min' ? 'A / Power' : 'Start / Select', 'Enter / Tab'], ['Menu', 'Esc']];
   if (box.h < rows.length + 3 || box.w < 31) return;
   const { x, w } = box, y = box.y + box.h - rows.length - 2;
   if (w >= 42 && y - box.y >= 13) controller(s, x + (w - 40 >> 1), box.y + (y - box.y - 10 >> 1), system, ink);

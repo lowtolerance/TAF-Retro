@@ -8,7 +8,7 @@ import { runApp } from '@lowtolerance/taf/runtime';
 import { EventEmitter } from 'node:events';
 import { createRetro } from './app/app.js';
 import { Keyboard } from './app/keyboard.js';
-import { keysFor, systemOf, titleOf } from './app/systems.js';
+import { gameId, keysFor, systemOf, titleOf } from './app/systems.js';
 
 const $ = id => document.getElementById(id), canvas = $('screen'), ctx = canvas.getContext('2d', { alpha: false });
 const touch = matchMedia('(pointer: coarse)').matches;
@@ -141,8 +141,10 @@ async function add(list) {
   let added = 0;
   for (const file of list) {
     const bytes = new Uint8Array(await file.arrayBuffer());
-    if (!systemOf(file.name, bytes) || bytes.length > 33 << 20) continue;
-    const id = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('');
+    const system = systemOf(file.name, bytes);
+    if (!system || bytes.length > 33 << 20) continue;
+    const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('');
+    const id = gameId(hash, system);
     if (!shelf.some(g => g.id === id)) { const entry = { id, name: file.name, bytes }; own.set(id, entry); put('games', id, entry); }
     added++;
   }
@@ -255,11 +257,19 @@ function rounds(system) {
   $('round').className = all.length > 2 ? `many ${all.length === 4 ? 'four' : ''}` : '';
   $('round').replaceChildren(...order.map(([name, key]) => { const b = document.createElement('button'), s = document.createElement('span'); s.textContent = name; b.dataset.key = key; b.append(s); if (name.length > 2) b.style.fontSize = '15px'; press(b); return b; }));
 }
-{
-  const cross = $('cross'), on = new Set(); let id = null;
+// Independent pointer capture lets both direction pads and a face button
+// stay held at once. The right pad maps up, left, down, right to I J K L.
+function directionPad(cross, secondary = false) {
+  const on = new Set();
+  let id = null;
+  const directions = ['up', 'left', 'down', 'right'];
+  const edge = (direction, down) => {
+    const key = secondary ? state.system?.secondPad?.[directions.indexOf(direction)] : direction;
+    input.event(cross.id + ':' + direction, key, down);
+  };
   const want = names => {
-    for (const n of [...on]) if (!names.includes(n)) { on.delete(n); input.event('dpad:' + n, n, false); }
-    for (const n of names) if (!on.has(n)) { on.add(n); input.event('dpad:' + n, n, true); buzz(); }
+    for (const n of [...on]) if (!names.includes(n)) { on.delete(n); edge(n, false); }
+    for (const n of names) if (!on.has(n)) { on.add(n); edge(n, true); buzz(); }
     for (const i of cross.children) i.classList.toggle('on', on.has(i.className.split(' ')[0]));
   };
   const move = e => {
@@ -268,24 +278,39 @@ function rounds(system) {
     const single = !state.playing || state.menu, ax = Math.abs(x) / far, ay = Math.abs(y) / far, need = single ? 0.708 : 0.42; // corners press two
     want([ay > need && (y < 0 ? 'up' : 'down'), ax > need && (x < 0 ? 'left' : 'right')].filter(Boolean));
   };
-  cross.addEventListener('pointerdown', e => { e.preventDefault(); id = e.pointerId; try { cross.setPointerCapture(id); } catch {} move(e); });
+  cross.addEventListener('pointerdown', e => {
+    if (id !== null || e.button !== 0) return;
+    e.preventDefault(); id = e.pointerId;
+    try { cross.setPointerCapture(id); } catch {}
+    move(e);
+  });
   cross.addEventListener('pointermove', e => { if (e.pointerId === id) move(e); });
   for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) cross.addEventListener(n, e => {
     if (e.pointerId === id) { id = null; want([]); }
   });
-  addEventListener('blur', () => { id = null; want([]); });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) { id = null; want([]); } });
+  const reset = () => { id = null; want([]); };
+  addEventListener('blur', reset);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) reset(); });
+  return reset;
 }
+const leftPad = directionPad($('cross')), rightPad = directionPad($('right-cross'), true);
 new ResizeObserver(() => { page ? page.resize() : later(); }).observe($('stage'));
 
 /** The four small buttons say what they do right now. */
 function label() {
-  const playing = state.playing; rounds(playing && !state.menu ? state.system : null);
+  const playing = state.playing, system = playing && !state.menu ? state.system : null;
+  rounds(system);
   document.body.classList.toggle('playing', !!playing);
+  document.body.classList.toggle('dual', !!system?.secondPad);
   $('action').textContent = playing ? state.menu ? 'Back' : 'Menu' : 'Add game';
   const set = (id, text, key) => { const b = $(id); if (b.textContent !== text) b.textContent = text; b.name = key; };
-  set('select', playing ? 'Select' : 'System', 'tab');
-  set('begin', playing ? state.menu ? 'Choose' : 'Start' : state.resume ? 'Resume' : 'Play', 'enter');
+  if (system?.id === 'min') {
+    set('select', 'Power', 'tab');
+    set('begin', 'A', 'x');
+  } else {
+    set('select', playing ? 'Select' : 'System', 'tab');
+    set('begin', playing ? state.menu ? 'Choose' : 'Start' : state.resume ? 'Resume' : 'Play', 'enter');
+  }
   if (playing) {
     if (state.system.keypad || state.menu) set('third', 'Keys', 'f1');
     else set('third', 'Rewind', 'r');
@@ -306,8 +331,8 @@ async function start() {
   const stats = now => {
     const before = state;
     state = window.retroStats = now;
-    if (before.playing !== now.playing || before.menu !== now.menu || before.typing !== now.typing) {
-      input.reset();
+    if (before.playing !== now.playing || before.menu !== now.menu || before.typing !== now.typing || before.system?.id !== now.system?.id) {
+      input.reset(); leftPad(); rightPad();
       label();
       page.resize();
       if (touch && now.typing) search.focus();

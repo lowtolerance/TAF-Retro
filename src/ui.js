@@ -69,7 +69,10 @@ export const shelfHelp = [
 /** All the keys. In a game the buttons are the ones that system has. */
 export const helpFor = system => [
   { text: system ? `${system.name.toUpperCase()} BUTTONS` : 'BUTTONS', title: true },
-  { text: 'Direction pad', value: 'arrows or W A S D' }, ...buttonHelp(system ?? { buttons: [['B'], ['A']] }), { text: 'Start', value: 'Enter' }, { text: 'Select', value: 'Tab or Backspace' },
+  { text: 'Direction pad', value: 'arrows or W A S D' }, ...buttonHelp(system ?? { buttons: [['B'], ['A']] }),
+  ...system?.secondPad ? [{ text: 'Right pad', value: 'I J K L' }] : [],
+  { text: system?.id === 'min' ? 'A' : 'Start', value: 'Enter' },
+  { text: system?.id === 'min' ? 'Power' : 'Select', value: 'Tab or Backspace' },
   ...system?.keypad ? [{ text: 'Keypad', value: '1-4, Q-R, A-F, Z-V' }] : [],
   { text: '', title: true }, { text: 'WHILE PLAYING', title: true },
   { text: 'Menu', value: 'Esc' }, { text: 'Save, load', value: 'F2, F3' }, ...system?.keypad ? [] : [{ text: 'Rewind', value: 'R' }, { text: 'Fast forward', value: 'F' }, { text: 'Closer view', value: 'V' }],

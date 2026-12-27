@@ -1,5 +1,5 @@
-// Short in-memory gameplay exercise. No ports, downloaded games or real saves.
-// Run with node scripts/check-callers.js on a development checkout.
+// In-memory gameplay exercise. No ports, downloaded games or real saves.
+// Run with node scripts/check-callers.js [--extended] on a development checkout.
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { MemoryTransport } from '@lowtolerance/taf/transport/memory';
@@ -10,6 +10,7 @@ import { CARTRIDGES } from '../test/data/cartridges.js';
 const game = { system: 'chip8', title: 'Controller test', id: 'controller' };
 const rom = CARTRIDGES.chip8, module = await loadCore('chip8');
 const callers = [];
+const extended = process.argv.includes('--extended');
 function start(i) {
   const cells = i % 3 === 2, profile = ['ansi', 'modern', 'web'][i % 3];
   const tx = new MemoryTransport({ caps: makeCaps(profile), cols: i % 2 ? 40 : 80, rows: i % 2 ? 14 : 25, cells });
@@ -27,11 +28,31 @@ function deltas(field) {
   return { low: values[0], p50: values[100], p95: values[190], high: values.at(-1) };
 }
 
+// Rotate input among 20 callers at a time. Six samples let each cartridge
+// fill and then evict its rewind history before the coordinated shutdown.
+async function exercise() {
+  for (let round = 1; round <= 6; round++) {
+    const start = performance.now(), mark = callers.map(c => c.state);
+    for (let cycle = 0; cycle < 25; cycle++) {
+      for (let i = cycle % 10; i < callers.length; i += 10) callers[i].key(cycle % 2 ? 'j' : 'k');
+      await sleep(200);
+    }
+    const durationMs = performance.now() - start;
+    const changes = field => callers.map((c, i) => c.state[field] - mark[i][field]).sort((a, b) => a - b);
+    const frames = changes('frames'), dropped = changes('dropped');
+    console.log({
+      round, durationMs, minFPS: frames[0] * 1000 / durationMs, medianFPS: frames[100] * 1000 / durationMs,
+      medianDropped: dropped[100], maxDropped: dropped.at(-1), rssMB: process.memoryUsage().rss / 1e6,
+    });
+  }
+  await sleep(250);
+}
+
 const timeout = setTimeout(() => {
   for (const c of callers) c.tx.close();
   process.exitCode = 1;
   console.error('Gameplay check timed out');
-}, 30000);
+}, extended ? 120000 : 30000);
 try {
   for (let i = 0; i < 200; i++) {
     start(i);
@@ -40,7 +61,8 @@ try {
   await sleep(500);
   const begin = performance.now();
   for (const c of callers) { c.start = c.state; c.key('k'); }
-  await sleep(800);
+  if (extended) await exercise();
+  else await sleep(800);
   for (const c of callers) { c.tx.resize(52, 18); c.key('p'); }
   await sleep(500);
   for (const c of callers) {

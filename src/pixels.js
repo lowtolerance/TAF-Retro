@@ -46,22 +46,55 @@ function classicTable() { // 4096 colors -> the closest character and color pair
   return classic;
 }
 
+// At most 32 KiB per surface: one CHIP-8 frame pair. Larger pictures
+// go directly to the sampler. Cores routinely overwrite the same buffers.
+const SAMPLE_BYTES = 32 * 1024;
+function equalPixels(a, b) {
+  if (!a || !b) return !a && !b;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+function remember(pixels, copy) {
+  if (copy?.length !== pixels.length) return pixels.slice();
+  copy.set(pixels);
+  return copy;
+}
+
 export class PixelSurface {
+  #source;
   #key; #xs; #ys; #n = 0; #r; #g; #b; #mask; #fg; #bg; #five = new Float32Array(32); #six = new Float32Array(64); #gamma;
 
   /** Work everything out again on the next draw. */
-  reset() { this.#key = ''; }
+  reset() { this.#key = ''; this.#source = undefined; }
 
   #layout(crop, sw, sh, shape, classic) {
     const { x, y, w, h } = crop, key = [x, y, w, h, sw, sh, shape.chars.length, classic].join();
     if (key === this.#key) return;
     this.#key = key;
+    this.#source = undefined;
     const edges = (n, from, of) => Int32Array.from({ length: n + 1 }, (_, i) => from + Math.round(i * of / n));
     this.#xs = edges(sw * shape.across, x, w); this.#ys = edges(sh * shape.down, y, h);
     this.#n = sw * sh;
     const parts = this.#n * shape.across * shape.down;
     this.#r = new Float32Array(parts); this.#g = new Float32Array(parts); this.#b = new Float32Array(parts);
     this.#mask = new Int16Array(this.#n).fill(-1); this.#fg = new Int32Array(this.#n); this.#bg = new Int32Array(this.#n);
+  }
+
+  // Reuse only the linear-light samples. Always apply the current quality
+  // and repaint the target, which can be another screen or behind a menu.
+  #sameSource(pixels, before, pitch, width, height) {
+    if (!(pixels instanceof Uint16Array) || (before && !(before instanceof Uint16Array)) ||
+        pixels.byteLength + (before?.byteLength ?? 0) > SAMPLE_BYTES) {
+      this.#source = undefined;
+      return false;
+    }
+    const old = this.#source;
+    if (old && old.pitch === pitch && old.width === width && old.height === height &&
+        equalPixels(pixels, old.pixels) && equalPixels(before, old.before)) return true;
+    this.#source = { pitch, width, height, pixels: remember(pixels, old?.pixels),
+      before: before && remember(before, old?.before) };
+    return false;
   }
 
   // Average each part's pixels as light, so dark scenes keep their glow.
@@ -93,10 +126,12 @@ export class PixelSurface {
     this.#layout(crop, at.w, at.h, shape, classic);
     if (gamma !== this.#gamma) {
       this.#gamma = gamma;
+      this.#source = undefined;
       for (let i = 0; i < 32; i++) this.#five[i] = (255 * (i / 31) ** (1 / gamma)) ** 2;
       for (let i = 0; i < 64; i++) this.#six[i] = (255 * (i / 63) ** (1 / gamma)) ** 2;
     }
-    this.#sample(pixels, before, pitch, across, at.w, at.h, down);
+    if (!this.#sameSource(pixels, before, pitch, width, height))
+      this.#sample(pixels, before, pitch, across, at.w, at.h, down);
     if (classic) return this.#classic(screen, at);
     const R = this.#r, G = this.#g, B = this.#b, M = this.#mask, F = this.#fg, K = this.#bg;
     const { tolerance, step } = QUALITY[Math.max(0, Math.min(QUALITY.length - 1, quality))];

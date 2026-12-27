@@ -28,6 +28,11 @@ function sample(pad, previous) {
   for (const [i, value] of [-y, y, -x, x].entries()) {
     if (value > (previous.has(i + 12) ? 0.35 : 0.55)) current.add(i + 12);
   }
+  // Reserve virtual buttons 16..19 for the right stick, in I J K L order.
+  const [, , rightX, rightY] = pad.axes;
+  for (const [i, value] of [-rightY, -rightX, rightY, rightX].entries()) {
+    if (value > (previous.has(i + 16) ? 0.35 : 0.55)) current.add(i + 16);
+  }
   return current;
 }
 
@@ -78,7 +83,9 @@ export function browserInput(keyboard, state, host = window) {
       const current = sample(pad, previous);
       for (const i of previous) if (!current.has(i)) event(i, null, false);
       for (const i of current) if (!previous.has(i)) {
-        const name = i >= 12 ? directions[i - 12] : bindings(state())[i];
+        const view = state();
+        const name = i >= 16 ? view.playing && !view.menu && view.system?.secondPad?.[i - 16] :
+          i >= 12 ? directions[i - 12] : bindings(view)[i];
         if (name) event(i, name, true);
       }
       previous = current;

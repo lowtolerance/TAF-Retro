@@ -1,6 +1,7 @@
 // Playing one game: time, buttons, saves, and the menu over the picture.
 import { runView } from '@lowtolerance/taf/ui/view';
 import { frameStepper, paintGate } from './timing.js';
+import { Rewind } from './rewind.js';
 import { retroSound } from './audio.js';
 import { Core, PAD } from './engine.js';
 import { BLOCKS, PixelSurface } from './pixels.js';
@@ -44,8 +45,8 @@ export async function playGame(ui, { game, rom, module, storage, settings, clock
   const surface = new PixelSurface();
   pace ??= new Pace(link, clock); // one count of what is on its way, however many screens share the line
   const frames = [null, null]; // copies of the last two, to blend
-  const markLimit = { count: MARKS, every: REWIND / MARKS };
-  const marks = [], held = new Map(), down = new Set(); // held: button -> frame it comes up again
+  let markEvery = REWIND / MARKS;
+  const marks = new Rewind(MARKS, MARK_BYTES), held = new Map(), down = new Set(); // held: button -> frame it comes up again
   let speed = 1, menu = null, help = false, scroll = 0, toast = null, latched = 0, rewinding = false, stepped = 0, sinceMark = 0, turn = 0, seconds = 0;
   let saved = storage.read(files.battery);
   if (saved) core.battery = saved;
@@ -68,7 +69,7 @@ export async function playGame(ui, { game, rom, module, storage, settings, clock
   function loadSlot() {
     const bytes = storage.read(files.slot(settings.slot));
     if (!bytes) return say(`Slot ${settings.slot} is empty`);
-    say(core.load(bytes) ? `Loaded slot ${settings.slot}` : 'This save is from another version'); marks.length = 0;
+    say(core.load(bytes) ? `Loaded slot ${settings.slot}` : 'This save is from another version'); marks.clear();
   }
   function rewind() { const mark = marks.pop(); if (!mark) { rewinding = false; return say('No more to rewind'); } core.load(mark); step(0); sinceMark = 0; say('Rewind'); }
 
@@ -111,7 +112,7 @@ export async function playGame(ui, { game, rom, module, storage, settings, clock
     menu = null;
     if (row.id === 'save') saveSlot();
     if (row.id === 'load') loadSlot();
-    if (row.id === 'reset') { core.reset(); marks.length = 0; }
+    if (row.id === 'reset') { core.reset(); marks.clear(); }
   }
   const letGo = () => { down.clear(); held.clear(); tapped.clear(); latched = 0; rewinding = false; };
 
@@ -212,13 +213,12 @@ export async function playGame(ui, { game, rom, module, storage, settings, clock
     for (let i = 0; i < speed; i++) {
       step(buttons());
       if (sound && !settings.mute && speed === 1) sound.push(core.sound, core.rate);
-      if (++sinceMark >= markLimit.every) {
+      if (++sinceMark >= markEvery) {
         sinceMark = 0;
         const mark = core.save();
         marks.push(mark);
-        if (marks.length > markLimit.count) marks.shift();
-        markLimit.count = Math.max(8, Math.min(MARKS, Math.floor(MARK_BYTES / mark.length)));
-        markLimit.every = Math.min(60, Math.round(REWIND / markLimit.count));
+        const count = Math.max(1, Math.min(MARKS, Math.floor(MARK_BYTES / mark.length)));
+        markEvery = Math.min(60, Math.round(REWIND / count));
       }
     }
     seconds += 1 / core.fps;
