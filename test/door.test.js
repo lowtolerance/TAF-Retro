@@ -43,6 +43,12 @@ test('two callers share a door, with saves of their own, and only free games on 
     await sleep(600); const before = { ...got(1) }; await sleep(2000);
     const rate = (got(1).bytes - before.bytes) / 2; assert.ok(rate > RATE * 0.85 && rate < RATE * 1.15, `${rate}`); assert.ok(got(1).frames - before.frames > 40);
     assert.equal(got(2).bytes, 0);
+    send({ t: 'link', id: 1, maxFPS: 4 });
+    const limited = { ...got(1) };
+    await sleep(1000);
+    const frames = got(1).frames - limited.frames;
+    assert.ok(frames > 0 && frames <= 7, 'lower caller frame limit');
+    assert.ok(got(1).bytes - limited.bytes > RATE * .75, 'clock continues at full speed');
     send({ t: 'close', id: 1 }); send({ t: 'key', id: 2, key: { name: 'escape' } }); await sleep(400);
     assert.equal(got(1).end.reason, 'closed'); assert.equal(got(2).end.reason, 'left');
     assert.ok(readdirSync(join(dir, 'one')).some(f => f.endsWith('.last'))); assert.ok(!existsSync(join(dir, 'two')) || !readdirSync(join(dir, 'two')).some(f => f.endsWith('.last')));

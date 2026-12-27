@@ -3,7 +3,7 @@
 // the board. The messages are the ones TAF-DOOM uses, plus 'stream' for sound that never stops.
 //
 // From the board, each with the caller's id:
-//   { t: 'open', id, cols, rows, saves, colors?, blocks?, sound? }   colors: 16 for classic terminals
+//   { t: 'open', id, cols, rows, saves, maxFPS?, colors?, blocks?, sound? }   colors: 16 for classic terminals
 //   { t: 'key', id, key }                a TAF key event, from a terminal that reports presses only
 //   { t: 'press', id, name, down }       a key going down or up, where the terminal can tell
 //   { t: 'resize', id, cols, rows }
@@ -35,10 +35,12 @@ const callers = new Map(), free = scan(GAMES).filter(g => g.source), ids = new S
 const games = [...free, ...process.env.RETRO_GAMES ? scan(process.env.RETRO_GAMES).filter(g => !ids.has(g.id)) : []];
 const send = message => { if (process.connected) process.send(message, () => {}); };
 
-async function open({ id, cols, rows, saves, colors, blocks, sound, rgb565 }) {
+async function open({ id, cols, rows, saves, maxFPS, colors, blocks, sound, rgb565 }) {
   if (callers.has(id)) return;
   const transport = new MemoryTransport({ cols, rows, cells: true }), keyboard = new Keyboard();
-  const link = { busy: false, heard: 0, since: 0, probe: () => send({ t: 'probe', id }) };
+  // The in-process cell grid is IPC, not the physical display. Without
+  // a board-supplied limit keep the original door cadence and shown ACKs.
+  const link = { maxFPS: Number.isInteger(maxFPS) && maxFPS >= 1 && maxFPS <= 60 ? maxFPS : 30, busy: false, heard: 0, since: 0, probe: () => send({ t: 'probe', id }) };
   transport.write = grid => {
     const ch = Uint32Array.from(grid.ch, c => c ? c.codePointAt(0) : 0);
     link.busy = true; link.since = performance.now();
@@ -88,6 +90,7 @@ process.on('message', message => {
   else if (message.t === 'press') keyboard.event(message.name, message.down);
   else if (message.t === 'resize') transport.resize(message.cols, message.rows);
   else if (message.t === 'textOnly') caller.fallback();
+  else if (message.t === 'link' && Number.isInteger(message.maxFPS) && message.maxFPS >= 1 && message.maxFPS <= 60) link.maxFPS = message.maxFPS;
   else if (message.t === 'shown') link.busy = false;
   else if (message.t === 'heard') link.heard++;
   else if (message.t === 'close') transport.close();
