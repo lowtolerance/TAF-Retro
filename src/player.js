@@ -161,7 +161,6 @@ export async function playGame(ui, { game, rom, module, storage, settings, clock
       if (toast && clock() > toast.until) toast = null;
       if (frame && !menu && !help && !toast && !rewinding && speed === 1 && settings.view === 'whole') {
         s.hideCursor();
-        ui.flush();
         if (display.show(frame, ui.cols, ui.rows)) {
           ui.services.note?.('');
           pace.sent();

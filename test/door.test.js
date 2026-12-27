@@ -70,6 +70,7 @@ test('RGB door plays Domino, measures both protocols and returns to text', async
       if (m.t === 'probe') send({t:'heard'});
       if (m.t === 'clearBitmap') cleared = true;
       if (m.t === 'frame') {
+        assert.ok(!count || cleared, 'do not send a blank cell grid before each bitmap');
         if (cleared) resumed = true;
         send({t:'shown'});
       }
