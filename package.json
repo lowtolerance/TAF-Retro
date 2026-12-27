@@ -18,6 +18,6 @@
     "test": "node --test"
   },
   "dependencies": {
-    "@lowtolerance/taf": "git+https://github.com/lowtolerance/TAF.git#e9e646f8e838a15a7dafe201312387c79bd74023"
+    "@lowtolerance/taf": "git+https://github.com/lowtolerance/TAF.git#c4e792e0b458e4723933d3a14c95fb1f2280ba09"
   }
 }

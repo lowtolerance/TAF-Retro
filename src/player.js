@@ -33,7 +33,7 @@ export const names = game => ({ battery: `${game.id}.srm`, last: `${game.id}.las
  * Returns { reason: 'back' | 'left', seconds }.
  */
 export async function playGame(ui, { game, rom, module, storage, settings, clock = () => performance.now(), pace }) {
-  const { keyboard, sound, link, colors, stats, paints = 30 } = ui.services, classic = colors === 16, ink = inks(classic);
+  const { keyboard, sound, link, colors, stats, paints = 30 } = ui.services, classic = colors === 16 || ui.capabilities?.encoding === 'cp437' || ui.capabilities?.color === 16, ink = inks(classic);
   const system = SYSTEMS[game.system], KEYS = keysFor(system), plain = game.system === 'gb', files = names(game);
   const shades = () => plain ? SHADES[settings.shades % SHADES.length].options : {};
   const core = new Core({ module, rom, name: nameFor(game), options: { ...system.options, ...shades(), ...game.options } });
@@ -205,7 +205,7 @@ export async function playGame(ui, { game, rom, module, storage, settings, clock
         }
         seconds += 1 / core.fps;
       }
-      if ((dirty || ran && now - shown >= 1000 / paints - 4) && pace.ready()) { paint(); shown = now; dirty = false; }
+      if ((dirty || ran && now - shown >= 1000 / Math.min(paints, link?.maxFPS ?? ui.capabilities?.maxFPS ?? 60) - 4) && pace.ready()) { paint(); shown = now; dirty = false; }
       if (now - checked > 5000) { checked = now; keep(); if (!stopped && now - marked > 15000) { marked = now; storage.write(files.last, core.save()); } } // a crash costs seconds
       stats?.({ playing: true, system, menu: !!menu || help, painted: pace.painted, skipped: pace.skipped, quality: pace.quality, frames: core.frames, buttons: buttons(), toast: toast?.text });
 

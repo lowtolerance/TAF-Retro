@@ -17,7 +17,7 @@ const RECORD = 'library.json', encode = v => new TextEncoder().encode(JSON.strin
  */
 export function createRetro({ games, core, storage, clock = () => performance.now() }) {
   return async function retro(ui) {
-    const { keyboard, link, colors, stats, paints = 30 } = ui.services, classic = colors === 16, ink = inks(classic);
+    const { keyboard, link, colors, stats, paints = 30 } = ui.services, classic = colors === 16 || ui.capabilities?.encoding === 'cp437' || ui.capabilities?.color === 16, ink = inks(classic);
     const store = typeof storage === 'function' ? storage(ui) : storage;
     let record; try { record = decode(store.read(RECORD)); } catch { record = {}; }
     record.games ??= {};
@@ -187,7 +187,7 @@ export function createRetro({ games, core, storage, clock = () => performance.no
       if (picked() !== preview?.game && now - rested >= DWELL && picked()) look(picked());
       run(now);
       // While you move through the list the picture waits, so keys stay quick on a slow line.
-      if ((dirty || preview?.fresh && now - shown >= 1000 / Math.min(paints, 20) - 4) && pace.ready()) { if (preview) preview.fresh = false; dirty = false; paint(); shown = now; }
+      if ((dirty || preview?.fresh && now - shown >= 1000 / Math.min(paints, 20, link?.maxFPS ?? ui.capabilities?.maxFPS ?? 60) - 4) && pace.ready()) { if (preview) preview.fresh = false; dirty = false; paint(); shown = now; }
       stats?.({ playing: false, picked: picked()?.title, count: shelf.length, tab: tabs()[tab].name, typing, preview: !!preview?.core, painted: pace.painted });
 
       if (repeat && now >= repeat.next) { repeat.next = now + 55; const end = await press(repeat.name); if (end) return { reason: end }; }

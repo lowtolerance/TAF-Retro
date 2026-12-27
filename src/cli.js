@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
 import { createServer } from 'node:net';
+import { makeCaps } from '@lowtolerance/taf/term/caps';
 import { Disconnected } from '@lowtolerance/taf/session';
 import { stdioTransport } from '@lowtolerance/taf/transport/stdio';
 import { telnetTransport } from '@lowtolerance/taf/transport/telnet';
@@ -15,6 +16,7 @@ const usage = `Usage: taf-retro [folders or games] [options]
   --graphics <mode> local only: text (default), auto, kitty or sixel
   --cell <WxH>      actual pixel size of a character for Sixel (e.g. 8x16)
   --blocks <kind>   half, quadrant (default) or sextant (sharpest, if your font has it)
+  --detect          negotiate key releases before gameplay
   --ansi            classic BBS terminal: 16 colors and CP437 blocks
   --saves <dir>     where saves go (default: saves)
   --telnet          let callers play over Telnet, on this computer only unless you add --host
@@ -25,7 +27,7 @@ const usage = `Usage: taf-retro [folders or games] [options]
 Without a folder it looks in games.`;
 let parsed;
 try {
-  parsed = parseArgs({ allowPositionals: true, options: { graphics: { type: 'string', default: 'text' }, cell: { type: 'string' }, blocks: { type: 'string' }, ansi: { type: 'boolean' }, saves: { type: 'string', default: 'saves' }, telnet: { type: 'boolean' }, web: { type: 'boolean' },
+  parsed = parseArgs({ allowPositionals: true, options: { detect: { type: 'boolean' }, graphics: { type: 'string', default: 'text' }, cell: { type: 'string' }, blocks: { type: 'string' }, ansi: { type: 'boolean' }, saves: { type: 'string', default: 'saves' }, telnet: { type: 'boolean' }, web: { type: 'boolean' },
     port: { type: 'string' }, host: { type: 'string', default: '127.0.0.1' }, help: { type: 'boolean', short: 'h' } } });
 } catch (error) { console.error(`${error.message}\n\n${usage}`); process.exit(2); }
 const { values: flags, positionals } = parsed;
@@ -35,7 +37,7 @@ const port = Number(flags.port ?? (flags.web ? 3777 : 2424));
 if (!Number.isInteger(port) || port < 0 || port > 65535) { console.error('--port takes a number up to 65535.'); process.exit(2); }
 
 try {
-  const games = scan(positionals.length ? positionals : [GAMES]), services = { ...(flags.blocks && { blocks: flags.blocks }), ...(flags.ansi && { colors: 16 }) };
+  const games = scan(positionals.length ? positionals : [GAMES]), services = { detect: flags.detect, ...(flags.blocks && { blocks: flags.blocks }), ...(flags.ansi && { colors: 16 }) };
   if (flags.web) await (await import('./web.js')).serve({ port, host: flags.host, games });
   else if (flags.telnet) {
     const retro = createRetro({ games, core: loadCore, storage: () => memoryStorage() }); // nobody says who they are here, so saves last for the call
@@ -50,13 +52,14 @@ try {
     const [cellWidth, cellHeight] = (flags.cell ?? '').split('x').map(Number);
     if (flags.graphics === 'sixel' && !/^[1-9]\d{0,3}x[1-9]\d{0,3}$/.test(flags.cell ?? '')) throw Error('Sixel requires --cell WxH');
     if (process.stdout.isTTY) {
+      services.detect ||= flags.graphics === 'auto';
       services.graphics = flags.graphics;
       services.graphicsCaps = {
-        kittyGraphics: flags.graphics === 'kitty' || (flags.graphics === 'auto' && process.env.TERM === 'xterm-kitty' && !process.env.TMUX && !process.env.STY),
+        kittyGraphics: flags.graphics === 'kitty',
         sixel: flags.graphics === 'sixel', cellWidth, cellHeight
       };
     }
-    const terminal = stdioTransport();
+    const terminal = stdioTransport(flags.ansi ? { caps: makeCaps('ansi') } : {});
     try { await play(terminal, createRetro({ games, core: loadCore, storage: folderStorage(flags.saves) }), services); } catch (error) { if (!(error instanceof Disconnected)) throw error; } finally { terminal.close(); }
   }
 } catch (error) { console.error(error.message); process.exitCode = 1; }

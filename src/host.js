@@ -1,3 +1,4 @@
+import { detectClient } from '@lowtolerance/taf/term/client';
 import { gameDisplay } from './bitmap.js';
 // Glue between a terminal connection and the app, for hosts that own the transport.
 import { mkdirSync, readFileSync, renameSync, writeFileSync, rmSync } from 'node:fs';
@@ -23,20 +24,48 @@ export function linkFor(session, transport) {
     probe() { session.control(Buffer.from('\x1b[5n')); }, // every terminal answers "ESC [ 0 n"
   };
   transport.write = function (bytes) { link.bytes += bytes.length; const ok = write.call(this, bytes); link.busy = ok === false; return ok; };
-  transport.on('drain', () => { link.busy = false; });
+  const resume = () => { link.busy = false; };
+  transport.on('drain', resume);
+  link.detach = () => { transport.off('drain', resume); transport.write = write; };
   return link;
 }
 
 /** Run the app on a byte transport: stdio, Telnet or SSH. Resolves when the caller leaves. */
 export async function play(transport, app, services = {}) {
+  const { detect, ...grants } = services;
+  const forced = services.colors === 16;
+  if (detect === true && !forced && !transport.cells) {
+    await detectClient(transport, { allow: {
+      keyboard: true,
+      kittyGraphics: services.graphics === 'auto',
+      sixel: services.graphics === 'auto',
+    } });
+  }
   const keyboard = new Keyboard();
-  const session = new TerminalSession(transport, { createDecoder: kittyDecoder(keyboard, { interrupt: () => transport.kind === 'stdio' && transport.close() }) });
-  const { caps } = transport, colors = services.colors ?? (caps.encoding === 'cp437' || caps.color === 16 ? 16 : undefined);
+  const { caps } = transport;
+  const classic = forced || caps.encoding === 'cp437' || caps.color === 16;
+  const enhanced = !classic && !transport.cells && caps.kittyKeyboard === true;
+  const session = new TerminalSession(transport, {
+    mouse: false,
+    createDecoder: enhanced ? kittyDecoder(keyboard, {
+      confirmed: true, interrupt: () => transport.kind === 'stdio' && transport.close(),
+    }) : undefined,
+  });
   const link = linkFor(session, transport);
-  const display = colors === 16 || transport.cells ? undefined : gameDisplay(
-    { ...services.graphicsCaps, ...caps }, services.graphics,
-    (bytes, cleanup) => cleanup ? session.control(Buffer.from(bytes)) : session.tryBitmap(Buffer.from(bytes)));
-  if (colors !== 16) session.control(Buffer.from(KEYS_ON));
-  try { return await runApp(session, app, { keyboard, link, ...services, display, ...(colors && { colors }) }); }
-  finally { if (!session.closed && colors !== 16) session.control(Buffer.from(KEYS_OFF)); }
+  try {
+    const display = classic || transport.cells ? undefined : gameDisplay(
+      { ...services.graphicsCaps, ...caps }, services.graphics,
+      (bytes, cleanup) => cleanup ? session.control(Buffer.from(bytes)) : session.tryBitmap(Buffer.from(bytes)));
+    if (enhanced) {
+      transport.setKeyboardReset?.(Buffer.from(KEYS_OFF + '\x1b[?1004l'));
+      session.control(Buffer.from('\x1b[?1004h' + KEYS_ON));
+    }
+    return await runApp(session, app, { keyboard, link, ...grants, display, ...(classic && { colors: 16 }) });
+  } finally {
+    link.detach();
+    if (!session.closed && enhanced) {
+      session.control(Buffer.from(KEYS_OFF + '\x1b[?1004l'));
+      if (!link.busy) transport.setKeyboardReset?.(undefined);
+    }
+  }
 }
