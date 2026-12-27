@@ -67,7 +67,7 @@ test('a slow terminal gets fewer pictures, and the game keeps its speed', async 
 });
 
 test('classic terminals get 16 colors and CP437 only', async () => {
-  await call({ caps: makeCaps('ansi') }, async (press, seen) => { await press(ENTER, 700); await press(ESC, 200); assert.ok(!/[34]8;[25];/.test(seen.text)); assert.ok(!seen.text.includes('\x1b[>11u')); });
+  await call({ caps: makeCaps('ansi') }, async (press, seen) => { await press(ENTER, 700); await press(ESC, 200); assert.ok(!/[34]8;[25];/.test(seen.text)); assert.ok(!seen.text.includes('\x1b[>31u')); });
 });
 
 test('it survives tiny windows and an empty shelf', async () => {
