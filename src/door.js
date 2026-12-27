@@ -40,7 +40,14 @@ async function open({ id, cols, rows, saves, maxFPS, colors, blocks, sound, rgb5
   const transport = new MemoryTransport({ cols, rows, cells: true }), keyboard = new Keyboard();
   // The in-process cell grid is IPC, not the physical display. Without
   // a board-supplied limit keep the original door cadence and shown ACKs.
-  const link = { maxFPS: Number.isInteger(maxFPS) && maxFPS >= 1 && maxFPS <= 60 ? maxFPS : 30, busy: false, heard: 0, since: 0, probe: () => send({ t: 'probe', id }) };
+  const link = {
+    maxFPS: Number.isInteger(maxFPS) && maxFPS >= 1 && maxFPS <= 60 ? maxFPS : 30,
+    busy: false, heard: 0, since: 0, probe: () => send({ t: 'probe', id }),
+    // Keep TAF's timer on wall time even when the caller's clock is
+    // frozen partway through a tick. No repeated 1 ms deadline polling.
+    wallClock: () => performance.now(),
+    get paused() { return this.busy && this.wallClock() - this.since > PAUSE_AFTER; },
+  };
   transport.write = grid => {
     const ch = Uint32Array.from(grid.ch, c => c ? c.codePointAt(0) : 0);
     link.busy = true; link.since = performance.now();
@@ -51,7 +58,7 @@ async function open({ id, cols, rows, saves, maxFPS, colors, blocks, sound, rgb5
   let lost = 0, seen = performance.now();
   const clock = () => {
     const now = performance.now();
-    if (link.busy && now - link.since > PAUSE_AFTER) lost += now - seen;
+    if (link.paused) lost += now - seen;
     seen = now;
     return now - lost;
   };
@@ -87,7 +94,12 @@ process.on('message', message => {
   if (!caller) return;
   const { transport, keyboard, link } = caller;
   if (message.t === 'key') transport.send(message.key);
-  else if (message.t === 'press') keyboard.event(message.name, message.down);
+  else if (message.t === 'press') {
+    const text = message.text;
+    const key = message.down && typeof text === 'string' && text.length <= 256 &&
+      !/[\x00-\x1f\x7f-\x9f\ud800-\udfff]/u.test(text) ? {text} : undefined;
+    keyboard.event(message.name, message.down, false, false, key);
+  }
   else if (message.t === 'resize') transport.resize(message.cols, message.rows);
   else if (message.t === 'textOnly') caller.fallback();
   else if (message.t === 'link' && Number.isInteger(message.maxFPS) && message.maxFPS >= 1 && message.maxFPS <= 60) link.maxFPS = message.maxFPS;

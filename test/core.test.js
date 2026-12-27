@@ -1,6 +1,9 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { CARTRIDGES } from './data/cartridges.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { deflateRawSync } from 'node:zlib';
 import { Core, PAD, toRGB } from '../src/engine.js';
 import { loadCore, scan, unzip, GAMES } from '../src/library.js';
@@ -54,4 +57,66 @@ test('a game inside a zip is found', () => {
 test('the shelf carries the catalog notes', () => {
   const g = scan([GAMES]).find(g => g.title === 'Squirrel Domino');
   assert.equal(g.by, 'NovaSquirrel'); assert.equal(g.system, 'nes'); assert.equal(g.load().length, g.size); assert.deepEqual(scan(['/no/such/place']), []);
+});
+
+test('deduplication preserves original save keys and separates hardware modes of the same bytes', t => {
+  const folder = mkdtempSync(join(tmpdir(), 'retro-modes-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const write = (name, bytes) => writeFileSync(join(folder, name), bytes);
+  const gb = data('dmg-acid2.gb'), card = Buffer.alloc(8192);
+  write('plain.gb', gb);
+  write('base.pce', card);
+  const original = scan(folder).map(g => g.id);
+  write('copy.gb', gb);
+  write('border.SGB', gb);
+  write('enhanced.sgx', card);
+  const ids = Object.fromEntries(scan(folder).map(g => [g.system, g.id]));
+  assert.deepEqual([ids.pce, ids.gb], original);
+  assert.equal(ids.sgb, ids.gb + '_sgb');
+  assert.equal(ids.sgx, ids.pce + '_sgx');
+  assert.equal(scan(folder).length, 4);
+});
+
+test('new system detection checks cartridge sizes and the Pokémon mini signature', () => {
+  assert.equal(systemOf('test.min', Buffer.alloc(32768)), null);
+  assert.equal(systemOf('test.min', CARTRIDGES.min).id, 'min');
+  assert.equal(systemOf('test.min', CARTRIDGES.min.subarray(0, 0x2101)), null);
+  assert.equal(systemOf('test.VB', CARTRIDGES.vb).id, 'vb');
+  assert.equal(systemOf('test.vboy', Buffer.alloc(1024)).id, 'vb');
+  assert.equal(systemOf('test.vb', Buffer.alloc(1000)), null);
+  assert.equal(systemOf('test.sgb', Buffer.alloc(12)), null);
+  assert.equal(systemOf('test.sgx', Buffer.alloc(8191)), null);
+});
+
+test('XO-CHIP repeated clears, independent planes, scroll, restore and palette changes refresh the picture', async () => {
+  // Draw on both planes. Clear the first twice, scroll the second and erase it.
+  const rom = Buffer.from('f301a218d001f10100e000e0f20100fb00e000fe121400008080', 'hex');
+  const core = await start('chip8', rom, { chip8_tickrate: '1' });
+  function next() {
+    assert.equal(core.run(), true);
+    assert.equal(core.sound.length, 1470);
+    assert.equal(core.sound.some(Boolean), false);
+    return core.frame.pixels[0];
+  }
+  const blank = next();
+  next();
+  const both = next(), saved = core.save();
+  assert.notEqual(both, blank);
+  next();
+  const second = next();
+  assert.notEqual(second, both);
+  assert.notEqual(second, blank);
+  assert.equal(next(), second);
+  next();
+  assert.equal(next(), blank);
+  assert.equal(core.frame.pixels[8], second);
+  next();
+  assert.equal(core.frame.pixels[8], blank);
+  assert.ok(core.load(saved));
+  assert.equal(next(), both);
+  assert.equal(next(), second);
+  core.option('chip8_fillColor2', '#00FF00');
+  assert.equal(next(), 0x07e0);
+  core.reset();
+  assert.equal(next(), blank);
 });

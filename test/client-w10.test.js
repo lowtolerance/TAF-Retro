@@ -166,3 +166,24 @@ test('an overflowing key batch cannot strand a control or activate queued comman
     });
   } finally { t.close(); }
 });
+
+test('Kitty layout, modifiers and composed text cannot leak into game commands',async()=>{
+  const t=new MemoryTransport({caps:makeCaps('modern',{kittyKeyboard:true})});
+  await play(t,async ui=>{
+    assert.ok(take(t).includes('\x1b[>31u'));
+    const send=s=>{for (const ch of s) t.send(ch);};
+    send('\x1b[1094:1062:119;193;101:769:128512:128512u\x1b[1094;1:2u\x1b[1094;3:3u');
+    send('\x1b[0;;120:98u\x1b[120;9u\x1b[120;17u\x1b[120;33u');
+    send('\x1b[97;;'+'97:'.repeat(180)+'97u\x1b[97;;27u');
+    send('\x1b[57441;2u\x1b[57447;2u\x1b[57441;2:3u\x1b[O');
+    const events=ui.services.keyboard.take();
+    assert.deepEqual(events.map(k=>[k.name,k.down]),[['w',true],['w',false],['text',true],['text',false],['shift',true],['shift',false]]);
+    const {key}=events[0];
+    assert.equal(key.capsLock && key.numLock,true);
+    assert.equal(key.text,'e\u0301😀😀');
+    assert.equal(key.shiftedKey,'Ц');
+    send('\x1b[120;5u');
+    assert.deepEqual(await ui.key(500),{name:'x',ctrl:true});
+  });
+  t.close();
+});

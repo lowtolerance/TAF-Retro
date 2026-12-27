@@ -4,7 +4,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
-import { SYSTEMS, systemOf, titleOf } from './systems.js';
+import { SYSTEMS, gameId, systemOf, titleOf } from './systems.js';
 
 const here = p => fileURLToPath(new URL(p, import.meta.url));
 export const GAMES = here('../games'), CATALOG = here('../games/catalog.json');
@@ -52,7 +52,7 @@ export function scan(paths) {
     try {
       const file = open(path), system = file && systemOf(file.name, file.bytes);
       if (!system) continue;
-      const hash = createHash('sha256').update(file.bytes).digest('hex'), id = hash.slice(0, 16), { title, by, license, about, source, options } = notes.get(hash) ?? {};
+      const hash = createHash('sha256').update(file.bytes).digest('hex'), id = gameId(hash, system), { title, by, license, about, source, options } = notes.get(hash) ?? {};
       if (!found.has(id)) found.set(id, { id, title: title ?? titleOf(basename(path)), system: system.id, ending: file.name.toLowerCase().split('.').at(-1), size: file.bytes.length, by, license, about, source, options, load: () => open(path).bytes });
     } catch {} // an unreadable file is not a game
   }

@@ -67,7 +67,7 @@ test('a slow terminal gets fewer pictures, and the game keeps its speed', async 
 });
 
 test('classic terminals get 16 colors and CP437 only', async () => {
-  await call({ caps: makeCaps('ansi') }, async (press, seen) => { await press(ENTER, 700); await press(ESC, 200); assert.ok(!/[34]8;[25];/.test(seen.text)); assert.ok(!seen.text.includes('\x1b[>11u')); });
+  await call({ caps: makeCaps('ansi') }, async (press, seen) => { await press(ENTER, 700); await press(ESC, 200); assert.ok(!/[34]8;[25];/.test(seen.text)); assert.ok(!seen.text.includes('\x1b[>31u')); });
 });
 
 test('it survives tiny windows and an empty shelf', async () => {
@@ -76,3 +76,13 @@ test('it survives tiny windows and an empty shelf', async () => {
 });
 
 test('pictures keep their shape', () => { const a = fit(80, 24, 10 / 9, 160); assert.deepEqual(a, { x: 13, y: 0, w: 53, h: 24 }); assert.equal(fit(170, 72, 10 / 9, 160).w, 160); });
+
+test('Kitty shelf search types the associated text while gameplay keeps the base key',async()=>{
+  await call({caps:makeCaps('modern',{kittyKeyboard:true})},async(press,seen)=>{
+    await press('\x1b[47;1;47u\x1b[47;1:3u');
+    await press('\x1b[1094::119;1;1094u\x1b[1094;1:3u\x1b[0;;101:769:128512u');
+    assert.equal(seen.stats.query,'цe\u0301😀');
+    await press('\x1b[127u\x1b[127;1:3u');
+    assert.equal(seen.stats.query,'цe\u0301');
+  });
+});

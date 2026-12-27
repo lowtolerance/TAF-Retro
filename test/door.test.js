@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { fork } from 'node:child_process';
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,6 +12,20 @@ import { GAMES, scan } from '../src/library.js';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const at = p => fileURLToPath(new URL(p, import.meta.url));
 
+// Stop replying to late probes before closing the IPC pipe. The door
+// exits on parent disconnect. Wait until Windows releases its handles.
+async function stopDoor(child) {
+  child.removeAllListeners('message');
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const stopped = once(child, 'exit');
+  const timeout = setTimeout(() => child.kill(), 3000);
+  try {
+    if (child.connected) child.disconnect();
+    const [code] = await stopped;
+    assert.equal(code, 0, 'door exited cleanly after disconnect');
+  } finally { clearTimeout(timeout); }
+}
+
 test('sound is squeezed at the right speed and loudness', () => {
   const pieces = [], q = squeeze(b => pieces.push(b)), n = 32768, tone = new Int16Array(n * 2);
   for (let i = 0; i < n; i++) tone[i * 2] = tone[i * 2 + 1] = Math.round(12000 * Math.sin(i / 32768 * 440 * 2 * Math.PI));
@@ -21,7 +36,7 @@ test('sound is squeezed at the right speed and loudness', () => {
 });
 
 test('two callers share a door, with saves of their own, and only free games on the shelf', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'retro-')), mine = at('../games/zz-not-free.gb'), seen = new Map();
+  const dir = mkdtempSync(join(tmpdir(), 'retro-')), mine = at(`../games/zz-not-free-${process.pid}.gb`), seen = new Map();
   const free = scan([GAMES]).filter(g => g.source).length;
   copyFileSync(at('data/dmg-acid2.gb'), mine);
   const child = fork(at('../src/door.js'), [], { serialization: 'advanced' }), send = m => child.send(m);
@@ -52,7 +67,10 @@ test('two callers share a door, with saves of their own, and only free games on 
     send({ t: 'close', id: 1 }); send({ t: 'key', id: 2, key: { name: 'escape' } }); await sleep(400);
     assert.equal(got(1).end.reason, 'closed'); assert.equal(got(2).end.reason, 'left');
     assert.ok(readdirSync(join(dir, 'one')).some(f => f.endsWith('.last'))); assert.ok(!existsSync(join(dir, 'two')) || !readdirSync(join(dir, 'two')).some(f => f.endsWith('.last')));
-  } finally { child.kill(); rmSync(mine, { force: true }); rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    try { await stopDoor(child); }
+    finally { rmSync(mine, { force: true }); rmSync(dir, { recursive: true, force: true }); }
+  }
 });
 
 test('RGB door plays Domino, measures both protocols and returns to text', async () => {
@@ -63,11 +81,12 @@ test('RGB door plays Domino, measures both protocols and returns to text', async
   const dir = mkdtempSync(join(tmpdir(),'retro-ipc-'));
   const child = fork(at('../src/door.js'), [], {serialization:'advanced'});
   const send = message => child.send({id:3,...message});
-  let count = 0, cleared = false, resumed = false;
+  let count = 0, cleared = false, resumed = false, end;
   try {
     child.on('message', m => {
       if (m.t === 'ready') send({t:'open',cols:80,rows:25,saves:dir,rgb565:true});
       if (m.t === 'probe') send({t:'heard'});
+      if (m.t === 'end') end = m;
       if (m.t === 'clearBitmap') cleared = true;
       if (m.t === 'frame') {
         assert.ok(!count || cleared, 'do not send a blank cell grid before each bitmap');
@@ -93,9 +112,55 @@ test('RGB door plays Domino, measures both protocols and returns to text', async
     }
     for (let n=0; n<100 && !resumed; n++) await sleep(100);
     assert.ok(resumed && count >= 60, JSON.stringify({resumed,count,cleared}));
+    send({ t: 'close' });
+    for (let n = 0; n < 60 && !end; n++) await sleep(50);
+    assert.equal(end?.reason, 'closed');
+    assert.ok(readdirSync(dir).some(f => f.endsWith('.last')));
     console.log('Domino bytes/sec normalized to 30 fps (Kitty, Sixel)',bytes.map(b => b*30/count));
   } finally {
-    child.kill();
-    rmSync(dir,{recursive:true,force:true});
+    try { await stopDoor(child); }
+    finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+});
+
+test('a missing RGB acknowledgement pauses the cartridge stream until the caller returns', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'retro-stall-'));
+  const child = fork(at('../src/door.js'), [], { serialization: 'advanced' });
+  const send = message => child.send({ id: 1, ...message });
+  let started = false, images = 0, streams = 0, resumed = false, end;
+  const until = async condition => {
+    for (let n = 0; n < 100 && !condition(); n++) await sleep(50);
+    assert.ok(condition(), 'door did not reach expected state');
+  };
+  try {
+    child.on('message', m => {
+      if (m.t === 'ready') send({ t: 'open', cols: 80, rows: 25, saves: dir, rgb565: true, sound: true });
+      if (m.t === 'probe') send({ t: 'heard' });
+      if (m.t === 'frame') {
+        send({ t: 'shown' });
+        if (!started) {
+          started = true;
+          for (const name of [...'/domino', 'enter']) send({ t: 'press', name, down: true });
+        }
+      }
+      if (m.t === 'rgb565') { images++; if (resumed) send({ t: 'shown' }); }
+      if (m.t === 'stream') streams++;
+      if (m.t === 'end') end = m.reason;
+    });
+    await until(() => images > 0 && streams > 0);
+    await sleep(900); // 700 ms grace plus a margin for the last IPC message
+    const before = streams;
+    await sleep(300);
+    assert.equal(images, 1);
+    assert.equal(streams, before);
+    resumed = true;
+    send({ t: 'shown' });
+    await until(() => images >= 3 && streams > before);
+    send({ t: 'close' });
+    await until(() => end);
+    assert.equal(end, 'closed');
+  } finally {
+    try { await stopDoor(child); }
+    finally { rmSync(dir, { recursive: true, force: true }); }
   }
 });

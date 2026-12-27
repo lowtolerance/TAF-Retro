@@ -1,13 +1,13 @@
 {
   "name": "taf-retro",
   "version": "0.2.0",
-  "description": "Games for fourteen old consoles in a terminal, as a TAF application",
+  "description": "Games for eighteen retro systems in a terminal, as a TAF application",
   "private": true,
   "type": "module",
   "license": "GPL-2.0-or-later",
   "engines": { "node": ">=22.5" },
   "bin": { "taf-retro": "src/cli.js" },
-  "exports": { ".": "./src/index.js", "./pixels": "./src/pixels.js", "./engine": "./src/engine.js", "./door": "./src/door.js" },
+  "exports": { ".": "./src/index.js", "./pixels": "./src/pixels.js", "./engine": "./src/engine.js", "./door": "./src/door.js", "./audio": "./src/audio.js" },
   "scripts": {
     "start": "node src/cli.js",
     "web": "node src/cli.js --web",
@@ -18,6 +18,7 @@
     "test": "node --test"
   },
   "dependencies": {
-    "@lowtolerance/taf": "git+https://github.com/lowtolerance/TAF.git#46b427f8013bd8df1c89b7341b36d4108ce0aca7"
+    "@lowtolerance/taf-audio": "file:vendor/lowtolerance-taf-audio-0.3.0-dev.1.tgz",
+    "@lowtolerance/taf": "git+https://github.com/lowtolerance/TAF.git#19802a0a3deeddb1f80399703e3bc551a97a68a5"
   }
 }

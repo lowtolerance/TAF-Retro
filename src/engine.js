@@ -2,7 +2,7 @@
 // Everything here works on bytes and numbers, in Node or in a page.
 
 /** Buttons, as the bits a core reads. */
-export const PAD = { b: 1, y: 2, select: 4, start: 8, up: 16, down: 32, left: 64, right: 128, a: 256, x: 512, l: 1024, r: 2048 };
+export const PAD = { b: 1, y: 2, select: 4, start: 8, up: 16, down: 32, left: 64, right: 128, a: 256, x: 512, l: 1024, r: 2048, l2: 4096, r2: 8192, l3: 16384, r3: 32768 };
 const SAVE_RAM = 0;
 
 /** Keeps saves for as long as the process lives. */
@@ -31,6 +31,9 @@ export class Core {
     const at = this.#put(rom), title = this.#text(name);
     if (!this.#x.load(title, at, rom.length)) throw new Error('This game does not work with this emulator');
     this.fps = this.#x.fps(); this.rate = this.#x.rate();
+    // mGBA reports the DMG sample clock even at Super Game Boy speed.
+    // An SGB frame spans 70,224 clocks, one stereo sample per 64 clocks.
+    if (options.mgba_gb_model === 'Super Game Boy') this.rate = this.fps * 70224 / 64;
   }
 
   get #bytes() { const { buffer } = this.#x.memory; return this.#heap?.buffer === buffer ? this.#heap : this.#heap = new Uint8Array(buffer); }

@@ -87,3 +87,33 @@ if wanted mgba; then
     $(named "$M" gb "audio cheats core gb input io mbc mbc/huc-3 mbc/licensed mbc/mbc mbc/pocket-cam mbc/tama5 mbc/unlicensed memory overrides serialize renderers/cache-set renderers/software sio timer video") $(named "$M" sm83 "decoder isa-sm83 sm83") \
     $(named "$M" util "circle-buffer configuration crc32 formatting gbk-table hash md5 sha1 string table vector vfs audio-buffer convolve elf-read geometry image image/export image/font image/png-io patch patch-fast patch-ips patch-ups ring-fifo sfo text-codec vfs/vfs-mem vfs/vfs-fifo memory") "$M/third-party/inih/ini.c" "$M"/platform/libretro/*.c
 fi
+if wanted pokemini; then
+  fetch pokemini https://github.com/libretro/PokeMini 132111b76343559860532a1ccc094f93f1ed5650
+  # TAF-Retro supplies the bundled FreeBIOS and per-caller EEPROM in memory.
+  # Never initialize file paths from a frontend directory that isn't present.
+  sed -i '
+    /Set file paths/,/^}/c\
+    CommandLine.forcefreebios = 1;\
+    CommandLine.eeprom_file[0] = 0;\
+    CommandLine.bios_file[0] = 0;\
+}
+    /if (FileExist(CommandLine.eeprom_file))/,/^[[:space:]]*}/d
+    /^void \*retro_get_memory_data(unsigned type)/,+1 { /^{$/a\
+    if (type == RETRO_MEMORY_SAVE_RAM) return EEPROM;
+    }
+    /^size_t retro_get_memory_size(unsigned type)/,+1 { /^{$/a\
+    if (type == RETRO_MEMORY_SAVE_RAM) return 8192;
+    }
+  ' "$WORK/pokemini/libretro/libretro.c"
+  listed pokemini "$WORK/pokemini" "$WORK/pokemini/build/Makefile.common" "" "-ffile-prefix-map=$WORK=build -DLSB_FIRST -D_GNU_SOURCE"
+fi
+if wanted vb; then
+  fetch vb https://github.com/libretro/beetle-vb-libretro 3d8052cfee21bf3987545edc684c37f150155d4f
+  listed vb "$WORK/vb" "$WORK/vb/Makefile.common" "NEED_BLIP=1 NEED_BPP=16 FRONTEND_SUPPORTS_RGB565=1 NO_COMPUTED_GOTO=1" "-ffile-prefix-map=$WORK=build -DLSB_FIRST -DMEDNAFEN_VERSION_NUMERIC=9390"
+fi
+if wanted supergrafx; then
+  fetch supergrafx https://github.com/libretro/beetle-supergrafx-libretro 9c11dcd213a79d57d2c86313971631af801f2cdc
+  EXTRA_CXX="-fexceptions -fignore-exceptions"
+  listed supergrafx "$WORK/supergrafx" "$WORK/supergrafx/Makefile.common" "NEED_CD=1 NEED_TREMOR=1 NEED_BPP=16 NEED_BLIP=1 FRONTEND_SUPPORTS_RGB565=1 HAVE_CHD=0" "-ffile-prefix-map=$WORK=build -DLSB_FIRST -DMEDNAFEN_VERSION_NUMERIC=1290 -DSIZEOF_DOUBLE=8 -DSTDC_HEADERS -D__STDC_LIMIT_MACROS -D_LOW_ACCURACY_" "$OUT/nothrow.c"
+  EXTRA_CXX=
+fi
