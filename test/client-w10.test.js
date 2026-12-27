@@ -97,3 +97,72 @@ test('16-color UTF-8 keeps independently granted key phases without upgrading gr
     } finally { t.close(); }
   }
 });
+
+test('byte budget and diagnostics stay scoped to the direct host', async () => {
+  const t = new MemoryTransport({caps:makeCaps('modern')});
+  t.remote = 'private-caller';
+  let report;
+  try {
+    await play(t, async ui => {
+      assert.equal(ui.services.onClientReport, undefined);
+      assert.equal(ui.services.linkBytesPerSecond, undefined);
+      ui.screen.put(0,0,'private-text');
+      ui.flush();
+      assert.equal(ui.capabilities.maxFPS,1);
+    }, { linkBytesPerSecond:1, onClientReport:r=>{ report = r; } });
+    assert.equal(report.terminal.counters.frames,1);
+    assert.equal(report.terminal.effective.maxFPS,1);
+    assert.equal(report.gameKeyboard,'tap');
+    assert.equal(report.terminal.counters.frameBytes, Buffer.concat(t.take()).length);
+    assert.doesNotMatch(JSON.stringify(report),/private-caller|private-text/);
+  } finally { t.close(); }
+});
+
+test('a cell link carries only grids and never probes or counts terminal bytes', async () => {
+  const t = new MemoryTransport({cells:true});
+  try {
+    await assert.rejects(play(t,async()=>{}, { linkBytesPerSecond:10 }), /byte budget/);
+    assert.equal(t.listenerCount('key'),0);
+    await play(t,async ui=>{
+      assert.equal(ui.services.link.probe,undefined);
+      ui.flush();
+      assert.equal(ui.services.link.bytes,0);
+      assert.ok(t.take()[0].ch);
+    });
+  } finally { t.close(); }
+});
+
+test('pressure and cleanup are independent for simultaneous callers', async () => {
+  const one = new MemoryTransport({capacity:1}), two = new MemoryTransport();
+  try {
+    await play(one,async a=>{
+      a.flush();
+      assert.equal(a.capabilities.linkQuality,'blocked');
+      await play(two,async b=>{
+        assert.equal(b.capabilities.linkQuality,'normal');
+        assert.equal(b.services.link.busy,false);
+      },{onClientReport:()=>{throw Error('observer');}});
+      assert.ok(a.services.link.busy);
+      one.take();
+      assert.equal(a.services.link.busy,false);
+    });
+  } finally { one.close(); two.close(); }
+});
+
+test('an overflowing key batch cannot strand a control or activate queued commands',async () => {
+  const t = new MemoryTransport();
+  try {
+    await play(t,async ui=>{
+      const k=ui.services.keyboard;
+      k.event('w',true);
+      k.take();
+      k.buttons(1);
+      for(let i=0;i<256;i++) k.event('enter',true);
+      k.event('w',false);
+      assert.deepEqual(k.take(),[{name:'w',down:false}]);
+      assert.equal(k.mouse.buttons,0);
+      k.event('x',true);
+      assert.deepEqual(k.take(),[{name:'x',down:true}]);
+    });
+  } finally { t.close(); }
+});

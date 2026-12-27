@@ -5,12 +5,47 @@ import { createKeyDecoder } from '@lowtolerance/taf/term/decoder';
 
 export class Keyboard {
   #events = [];
+  #held = new Set();
+  #overflow = false;
   real = false; // true once a release-aware source has spoken
   mouse = { dx: 0, buttons: 0, used: false };
-  event(name, down, repeat = false) { this.real = true; if (!repeat && this.#events.length < 256) this.#events.push({ name, down }); }
+  event(name, down, repeat = false) {
+    if (typeof name !== 'string' || !name || name.length > 64 || typeof down !== 'boolean') return;
+    this.real = true;
+    if (repeat || this.#overflow) return;
+    if (this.#events.length === 256) {
+      // A lost release would otherwise leave the emulator holding a key.
+      // Discard the unconsumed batch, then cancel only previously sent keys.
+      this.#overflow = true;
+      this.#events.length = 0;
+      return;
+    }
+    this.#events.push({ name, down });
+  }
   move(dx) { this.mouse.dx += dx; this.mouse.used = true; }
   buttons(bits) { this.mouse.buttons = bits; this.mouse.used = true; }
-  take() { return this.#events.splice(0); }
+  take() {
+    if (this.#overflow) {
+      this.#overflow = false;
+      this.mouse.dx = this.mouse.buttons = 0;
+      const releases = Array.from(this.#held, name => ({ name, down: false }));
+      this.#held.clear();
+      return releases;
+    }
+    const events = this.#events.splice(0);
+    if (!events.length) return events;
+    const held = new Set(this.#held);
+    for (const event of events) {
+      if (!event.down) held.delete(event.name);
+      else if (held.size < 256 || held.has(event.name)) held.add(event.name);
+      else {
+        this.#overflow = true;
+        return this.take();
+      }
+    }
+    this.#held = held;
+    return events;
+  }
 }
 
 const CODES = { 27: 'escape', 13: 'enter', 9: 'tab', 127: 'backspace', 57441: 'shift', 57447: 'shift', 57442: 'ctrl', 57448: 'ctrl', 57443: 'alt', 57449: 'alt', 57414: 'enter',

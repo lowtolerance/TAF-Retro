@@ -141,8 +141,14 @@ GPL-2.0-or-later for what is written here. `src/pixels.js`, `src/keyboard.js` an
 
 `games/catalog.json` gives each game's author, license and source. The CHIP-8 games are from the [Chip8 Community Archive](https://github.com/JohnEarnest/chip8Archive). The accuracy pictures in `test/data` are by Matt Currie (MIT).
 
-## Optional local terminal graphics (TAF 1.5 development)
+## Optional local terminal graphics (TAF 1.6 development)
 
-Use npm start -- --graphics auto for direct xterm-kitty sessions. Explicit --graphics kitty or --graphics sixel --cell 8x16 asserts terminal support. Substitute your actual font cell dimensions. Sixel needs at least 64 registers and uses native size or smaller. Kitty scales to fit. Both use raw whole frames without text-mode blending, brightness or overscan adjustments. Expect more bandwidth. Menus, zoom, notices and --ansi use text.
+Use npm start -- --graphics auto for direct xterm-kitty sessions. Explicit --graphics kitty or --graphics sixel --cell 8x16 asserts terminal support. Substitute your actual font cell dimensions. Sixel uses the measured cell size and a bounded palette. Kitty scales to fit. Both use raw whole frames without text-mode blending, brightness or overscan adjustments. Expect more bandwidth. Menus, zoom, notices and --ansi use text.
 
-Hosts calling play can pass graphics: 'auto' with trusted transport caps kittyGraphics or sixel (booleans), plus cellWidth and cellHeight in pixels for Sixel. No active probes. Web, shared BBS door and standalone Telnet stay text-only.
+Hosts calling play can pass graphics: 'auto' with trusted transport caps kittyGraphics or sixel (booleans), plus cellWidth and cellHeight in pixels for Sixel. Automatic detection is opt-in. Web and standalone Telnet stay in cells. A BBS can explicitly request raw RGB565 frames and retain responsibility for terminal negotiation.
+
+### TAF 1.6 client controls
+
+Local and Telnet sessions support `--bytes-per-second 64000` for a per-caller
+soft output budget and `--diagnostics` for an opt-in end-of-session report.
+See [client adoption](W10.9.md) for host options and the IPC boundary.
