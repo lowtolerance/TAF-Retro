@@ -1,208 +1,317 @@
-// The TAF application: a shelf of games with a live picture of the one you point at.
+// One independent shelf, preview and set of controls per caller.
 import { Core } from './engine.js';
 import { PixelSurface } from './pixels.js';
 import { SYSTEMS, SHADES, nameFor } from './systems.js';
 import { Pace } from './link.js';
 import { playGame, cropFor, fit, names } from './player.js';
-import { helpFor, ago, cut, inks, panel, spent } from './ui.js';
+import { inks, shelfHelp } from './ui.js';
+import { frameStepper, paintGate } from './timing.js';
+import { paintShelf, shelfLayout } from './shelf.js';
 
-const DWELL = 250, SHOW = 25000; // how long you rest on a game before it starts, and how long it runs
-const RECORD = 'library.json', encode = v => new TextEncoder().encode(JSON.stringify(v)), decode = b => JSON.parse(new TextDecoder().decode(b));
+const DWELL = 250, SHOW = 25000;
+const RECORD = 'library.json';
+const encode = value => new TextEncoder().encode(JSON.stringify(value));
+const decode = bytes => JSON.parse(new TextDecoder().decode(bytes));
+const order = new Intl.Collator('en', { numeric: true });
 
 /**
- * games: a list, or a function that returns one, of { id, title, system, load() } and, if known, by, license, about.
- * core(name): the compiled emulator. storage(ui) or a storage object keeps this caller's saves.
- * Services a host may grant: keyboard, link, sound ({ push(samples, rate), stop() }), colors (16 for
- * classic terminals), blocks, paints (pictures a second, 30 unless you say), stats(info) to watch.
+ * games: a list, or a function that returns one, of { id, title, system, load() }.
+ * core(name) returns the compiled emulator. storage(ui) keeps this caller's saves.
+ * A host can grant keyboard, link, sound/audio, colors, blocks, previews, paints and stats.
  */
 export function createRetro({ games, core, storage, clock = () => performance.now() }) {
   return async function retro(ui) {
-    const { keyboard, link, colors, stats, paints = 30 } = ui.services, classic = colors === 16 || ui.capabilities?.encoding === 'cp437' || ui.capabilities?.color === 16, ink = inks(classic);
-    const store = typeof storage === 'function' ? storage(ui) : storage;
-    let record; try { record = decode(store.read(RECORD)); } catch { record = {}; }
+    const { keyboard, link, colors, stats, paints = 30, blocks } = ui.services;
+    const classic = colors === 16 || ui.capabilities?.encoding === 'cp437' || ui.capabilities?.color === 16;
+    const ink = inks(classic), store = typeof storage === 'function' ? storage(ui) : storage;
+    let record;
+    try { record = decode(store.read(RECORD)); } catch {}
+    if (!record || typeof record !== 'object') record = {};
     record.games ??= {};
-    const settings = record.settings = { slot: 1, view: 'whole', shades: 0, light: 2, latch: false, mute: false, blocks: ui.services.blocks ?? 'quadrant', ...record.settings, ...(ui.services.blocks && { blocks: ui.services.blocks }) };
+    const settings = record.settings = {
+      slot: 1, view: 'whole', shades: 0, light: 2, latch: false, mute: false, blocks: 'quadrant',
+      ...record.settings, ...(blocks && { blocks }),
+    };
     const remember = () => { try { store.write(RECORD, encode(record)); } catch {} };
     Object.defineProperty(settings, 'changed', { value: remember, enumerable: false });
     const about = game => record.games[game.id] ??= {};
     const known = game => record.games[game.id] ?? {};
+    const readGames = () => typeof games === 'function' ? games() : games;
+    let all = await readGames(), tab = 0, at = 0, top = 0, query = '', typing = false;
+    let layout = shelfLayout(ui.cols, ui.rows), help = null, toast = '', repeat = null, launches = 0;
+    let preview = null, rested = clock(), dirty = true;
+    let previews = !ui.reducedMotion && settings.previews !== false;
+    const enabled = () => ui.services.previews !== false && previews;
+    const previewDisplay = classic ? undefined : ui.services.previewDisplay;
+    const surface = new PixelSurface(), pace = new Pace(link, clock), allow = paintGate();
 
-    let all = await (typeof games === 'function' ? games() : games), tab = 0, at = 0, top = 0, query = '', typing = false, help = false, toast = '', preview = null, dirty = true, rested = clock();
-    const surface = new PixelSurface(), pace = new Pace(link, clock);
-    const tabs = () => [
-      { name: 'All', of: () => true },
-      ...Object.values(SYSTEMS).filter(s => all.some(g => g.system === s.id)).map(s => ({ name: s.name, short: s.short, of: g => g.system === s.id })),
-      { name: 'Favorites', short: 'Fav', of: g => known(g).favorite },
-      { name: 'Recent', of: g => known(g).last, by: (a, b) => known(b).last - known(a).last },
-    ];
-    function list() {
-      const { of, by } = tabs()[tab], words = query.toLowerCase().split(/\s+/).filter(Boolean);
-      return all.filter(g => of(g) && words.every(w => `${g.title} ${g.by ?? ''} ${SYSTEMS[g.system].name}`.toLowerCase().includes(w))).sort(by ?? ((a, b) => a.title.localeCompare(b.title, 'en', { numeric: true })));
+    // Keep the identity of the tab when an imported file adds a new system.
+    function categories() {
+      const systems = new Set(all.map(g => g.system));
+      return [
+        { name: 'All', of: () => true },
+        ...Object.values(SYSTEMS).filter(s => systems.has(s.id))
+          .map(s => ({ name: s.name, short: s.short, of: g => g.system === s.id })),
+        { name: 'Favorites', short: 'Fav', of: g => known(g).favorite },
+        { name: 'Recent', of: g => known(g).last, by: (a, b) => known(b).last - known(a).last },
+      ];
     }
-    let shelf = list();
+    let tabs = categories();
+    function list() {
+      const { of, by } = tabs[tab], words = query.toLowerCase().split(/\s+/).filter(Boolean);
+      return all.filter(g => of(g) && words.every(w =>
+        [g.title, g.by, SYSTEMS[g.system].name, SYSTEMS[g.system].short].join(' ').toLowerCase().includes(w)
+      )).sort(by ?? ((a, b) => order.compare(a.title, b.title)));
+    }
+    let shelf = list(), targets = [], revision = 0, pointer, viewport;
     const picked = () => shelf[at];
-    function move(to) { at = Math.max(0, Math.min(shelf.length - 1, to)); rested = clock(); dirty = true; toast = ''; }
-    function sort(keep = picked()) { shelf = list(); const i = keep ? shelf.findIndex(g => g.id === keep.id) : 0; move(i < 0 ? 0 : i); }
+    const invalidate = () => { dirty = true; revision++; };
+    function move(to) {
+      at = Math.max(0, Math.min(shelf.length - 1, to));
+      if (preview?.game !== picked()) { preview = null; rested = clock(); }
+      toast = '';
+      invalidate();
+    }
+    function sort(keep = picked()) {
+      shelf = list();
+      move(keep ? shelf.findIndex(g => g.id === keep.id) : 0);
+    }
+    function change(index) {
+      tab = (index + tabs.length) % tabs.length;
+      top = 0;
+      sort(null);
+    }
+    function favorite() {
+      const game = picked();
+      if (!game) return;
+      const saved = about(game), was = at;
+      saved.favorite = !saved.favorite;
+      remember();
+      sort(game);
+      if (!shelf.includes(game)) move(was);
+      toast = game.title + (saved.favorite ? ' added to favorites' : ' removed from favorites');
+    }
 
-    // ---- the picture beside the list ----
     async function look(game) {
-      preview = { game, until: clock() + SHOW, core: null, due: clock() };
-      const mine = preview;
+      const mine = preview = { game, core: null };
       try {
-        const rom = await game.load(), module = await core(SYSTEMS[game.system].core);
-        if (preview !== mine) return;
-        mine.core = new Core({ module, rom, name: nameFor(game), options: { ...SYSTEMS[game.system].options, ...game.system === 'gb' && SHADES[settings.shades].options, ...game.options } });
-        mine.core.run();
-        const left = store.read(names(game).last); // where you left off, held still
-        if (left && mine.core.load(left)) { mine.core.run(); mine.core.run(); mine.still = true; }
-        surface.reset(); mine.due = clock();
+        const system = SYSTEMS[game.system], rom = await game.load();
+        if (preview !== mine || ui.signal.aborted) return;
+        const module = await core(system.core);
+        if (preview !== mine || ui.signal.aborted) return;
+        const machine = new Core({ module, rom, name: nameFor(game), options: {
+          ...system.options, ...(game.system === 'gb' && SHADES[settings.shades].options), ...game.options,
+        } });
+        machine.run();
+        const last = store.read(names(game).last);
+        if (last && machine.load(last)) {
+          machine.run(); machine.run();
+          mine.still = true;
+        }
+        mine.core = machine;
+        mine.until = clock() + SHOW;
+        mine.advance = frameStepper(machine.fps, () => { machine.run(); mine.fresh = true; });
+        surface.reset();
       } catch (error) { mine.error = error.message; }
-      dirty = true;
+      if (preview === mine) dirty = true;
     }
     function run(now) {
-      const p = preview;
-      if (!p?.core || p.still || now > p.until) { if (p?.lit) { p.lit = false; dirty = true; } return; }
-      if (now - p.due > 250) p.due = now;
-      while (now >= p.due) { p.due += 1000 / p.core.fps; p.core.run(); p.fresh = true; }
-      if (!p.lit) { p.lit = true; dirty = true; }
-    }
-
-    // ---- drawing ----
-    function lens(s, x, y, w, h) { // the dark glass around the picture
-      s.fill(x, y, w, h, ' ', { bg: ink.lens });
-      const on = preview?.lit, name = SYSTEMS[picked()?.system]?.name.toUpperCase() ?? '';
-      s.put(x + 1, y, classic ? '\u25a0' : '\u25cf', { fg: on ? ink.lamp : ink.off, bg: ink.lens }); s.put(x + 3, y, cut(name, w - 4), { fg: ink.pale, bg: ink.lens });
-      const inside = { x: x + 1, y: y + 1, w: w - 2, h: h - 2 }, game = picked();
-      s.fill(inside.x, inside.y, inside.w, inside.h, ' ', { bg: ink.dark });
-      if (!game || preview?.game !== game || !preview.core?.frame) {
-        const text = !game ? '' : preview?.game === game && preview.error ? cut(preview.error, inside.w) : '';
-        s.put(inside.x + (inside.w - text.length >> 1), inside.y + (inside.h >> 1), text, { fg: ink.pale, bg: ink.dark });
+      if (!layout.lens || !enabled()) { preview = null; return; }
+      if (help !== null || link?.busy) return;
+      if (!preview && picked() && now - rested >= DWELL) void look(picked());
+      if (!preview?.core || preview.still || preview.error) return;
+      if (now > preview.until) {
+        if (preview.lit) { preview.lit = false; dirty = true; }
         return;
       }
-      const system = SYSTEMS[game.system], frame = preview.core.frame, area = fit(inside.w, inside.h, system.shape, system.slack ? frame.width : 0, system.slack);
-      area.x += inside.x; area.y += inside.y;
-      surface.draw(s, { ...frame, crop: cropFor(system, frame, area) }, area, { blocks: settings.blocks, classic, quality: pace.quality, gamma: 0.7 + settings.light * 0.15 });
+      try {
+        preview.advance(now);
+        if (!preview.lit) { preview.lit = true; dirty = true; }
+      } catch (error) {
+        preview.error = error.message;
+        preview.lit = false;
+        preview.core = null;
+        dirty = true;
+      }
     }
-    function facts(game) {
-      const k = known(game);
-      return [game.by && `by ${game.by}`, game.about, k.last ? `Played ${ago(k.last)}, ${spent(k.seconds ?? 0)} in all` : null, preview?.game === game && preview.still ? 'Enter picks up where you left off' : null, game.license && `License: ${game.license}`].filter(Boolean);
-    }
-    const wrap = (text, w) => { const out = ['']; for (const word of text.split(' ')) { const line = out.at(-1); if (line && line.length + word.length + 1 > w) out.push(word); else out[out.length - 1] = line ? `${line} ${word}` : word; } return out; };
 
+    function draw(area) {
+      viewport = area;
+      const system = SYSTEMS[picked().system], frame = preview.core.frame;
+      const fitArea = fit(area.w, area.h, system.shape, system.slack ? frame.width : 0, system.slack);
+      fitArea.x += area.x; fitArea.y += area.y;
+      const gamma = 0.7 + settings.light * 0.15;
+      if (help === null && previewDisplay?.show(frame, ui.cols, ui.rows, { system, gamma, area: fitArea })) return;
+      surface.draw(ui.screen, { ...frame, crop: cropFor(system, frame, fitArea) }, fitArea, {
+        blocks: settings.blocks, classic, quality: pace.quality, gamma,
+      });
+    }
     function paint() {
-      const { screen: s } = ui, { cols, rows } = ui, game = picked(), bg = ink.shell;
-      const tall = cols < 70, room = rows - 4; // a narrow window stacks the picture on top of the list
-      s.clear({ bg, fg: ink.text });
-      s.put(1, 0, 'TAF-RETRO', { fg: ink.blue, bg, at: classic ? 0 : 1 });
-      const count = `${shelf.length} game${shelf.length === 1 ? '' : 's'}`;
-      s.put(cols - count.length - 1, 0, count, { fg: ink.quiet, bg });
-      const names = tabs(), long = names.reduce((n, t) => n + t.name.length + 3, 0) < cols, labels = names.map(t => ` ${long ? t.name : t.short ?? t.name} `);
-      // With many systems the row scrolls to keep yours in sight.
-      const width = i => labels[i].length + (long ? 1 : 0), end = labels.slice(0, tab + 2).reduce((n, _, i) => n + width(i), 1);
-      let first = 0, gone = 0; while (end - gone > cols - 3 && first < tab) gone += width(first++);
-      let x = 1;
-      if (first) { s.put(0, 1, '<', { fg: ink.quiet, bg }); }
-      for (let i = first; i < names.length; i++) { if (x + labels[i].length > cols - 2) { s.put(cols - 1, 1, '>', { fg: ink.quiet, bg }); break; } s.put(x, 1, labels[i], i === tab ? { fg: ink.lit, bg: ink.blue } : { fg: ink.text, bg }); x += width(i); }
-
-      const side = tall ? 0 : Math.min(cols - 34, Math.max(36, Math.round(cols * 0.56)));
-      const high = tall ? (room >= 18 ? Math.min(Math.round(cols / 2.2), room - 8) : 0) : 0;
-      const box = tall ? { x: 0, y: 2 + high, w: cols, h: room - high + 1 } : { x: 0, y: 3, w: cols - side - 1, h: rows - 4 };
-      if (tall && high) lens(s, 1, 3, cols - 2, high - 1);
-      if (!tall) {
-        const words = game ? facts(game).flatMap(t => wrap(t, side - 2)) : [], lines = Math.min(words.length, Math.max(2, Math.min(5, rows - 18)));
-        const h = Math.min(rows - 5 - lines, Math.round((side - 2) / 2 / (SYSTEMS[game?.system]?.shape ?? 1.1)) + 2);
-        lens(s, cols - side, 3, side - 1, h);
-        words.slice(0, rows - 5 - h).forEach((t, i) => s.put(cols - side + 1, 4 + h + i, t, { fg: i ? ink.quiet : ink.text, bg }));
-      }
-      if (tall && high && box.h > 6) { box.y += 1; box.h -= 1; }
-
-      top = Math.max(0, Math.min(top, at, shelf.length - box.h)); if (at >= top + box.h) top = at - box.h + 1;
-      for (let i = 0; i < box.h && top + i < shelf.length; i++) {
-        const g = shelf[top + i], on = top + i === at, y = box.y + i, look = on ? { fg: ink.lit, bg: ink.red } : { fg: ink.text, bg };
-        if (on) s.fill(box.x, y, box.w, 1, ' ', look);
-        const tag = SYSTEMS[g.system].short;
-        s.put(box.x + 1, y, known(g).favorite ? (classic ? '*' : '\u2605') : ' ', on ? look : { fg: ink.red, bg });
-        s.put(box.x + 3, y, cut(g.title, box.w - 8 - (known(g).last ? 2 : 0)), look);
-        s.put(box.x + box.w - tag.length - 1, y, tag, on ? look : { fg: ink.quiet, bg });
-      }
-      if (!shelf.length) {
-        const say = !all.length ? ['No games yet.', 'Put .gb, .gbc, .nes or .zip', 'files in the games folder.'] : query ? [`Nothing matches "${cut(query, 20)}".`, 'Esc clears the search.'] : names[tab].name === 'Favorites' ? ['No favorites yet.', 'Press F on a game to add it.'] : ['Nothing here yet.'];
-        say.forEach((t, i) => s.put(box.x + 2, box.y + 1 + i, t, { fg: i ? ink.quiet : ink.text, bg }));
-      }
-      const foot = rows - 1;
-      if (typing || query) {
-        const text = ` Search: ${query}`; s.fill(0, foot, cols, 1, ' ', { bg: ink.blue }); s.put(0, foot, cut(text, cols - 12), { fg: ink.lit, bg: ink.blue });
-        if (typing && text.length < cols - 12) s.put(text.length, foot, '_', { fg: ink.lit, bg: ink.blue });
-        if (!typing || query) s.put(cols - 11, foot, 'Esc clears', { fg: ink.lit, bg: ink.blue });
+      previewDisplay?.clear();
+      // Reuse the grid and the last hit map for animation-only updates.
+      if (!dirty && viewport && help === null) {
+        ui.screen.fill(viewport.x, viewport.y, viewport.w, viewport.h, ' ', { bg: ink.dark });
+        draw(viewport);
       } else {
-        const keys = toast || (ui.services.hint ? ui.services.hint(game) : cols >= 66 ? 'Enter play   F favorite   / search   Tab system   F1 keys   Q quit' : 'Enter play  / search  Tab system  Q quit');
-        s.put(1, foot, cut(keys, cols - 2), { fg: toast ? ink.red : ink.quiet, bg });
+        viewport = null;
+        const room = layout.list.h;
+        top = Math.max(0, Math.min(top, at, shelf.length - room), at - room + 1);
+        targets = paintShelf(ui.screen, layout, ink, {
+          shelf, at, top, tabs, tab, query, typing, toast, help, known, preview, enabled: enabled(),
+          total: all.length, touch: ui.services.touch, browser: ui.services.browser, hint: ui.services.hint?.(picked()),
+        }, draw);
       }
-      if (help) panel(s, helpFor(), ink, { wide: 38, foot: 'any key' });
-      s.hideCursor(); ui.flush(); pace.sent();
+      ui.screen.hideCursor();
+      if (pointer) pointer.flush(revision);
+      else ui.flush();
+      pace.sent();
     }
 
-    // ---- keys ----
     async function play(game) {
-      let rom, module;
-      try { rom = await game.load(); module = await core(SYSTEMS[game.system].core); } catch (error) { toast = error.message; dirty = true; return; }
+      launches++;
       preview = null;
-      about(game).last = Date.now(); remember();
+      repeat = null;
+      let rom, module;
+      try { rom = await game.load(); module = await core(SYSTEMS[game.system].core); }
+      catch (error) { toast = error.message; dirty = true; return; }
+      ui.signal.throwIfAborted();
+      previewDisplay?.clear();
+      pointer?.close();
+      pointer = undefined;
       const start = clock();
-      let end;
+      let end, failure;
       try { end = await playGame(ui, { game, rom, module, storage: store, settings, clock, pace }); }
-      catch (error) { if (ui.signal.aborted) throw error; toast = `Stopped: ${error.message}`; }
-      finally { const k = about(game); k.last = Date.now(); k.seconds = (k.seconds ?? 0) + Math.round(end?.seconds ?? (clock() - start) / 1000); remember(); }
-      keyboard?.take(); repeat = null; sort(game); surface.reset(); rested = clock();
-      return end?.reason === 'left' ? 'left' : undefined;
+      catch (error) { if (ui.signal.aborted) throw error; failure = error; }
+      finally {
+        if (!failure) {
+          const k = about(game);
+          k.last = Date.now();
+          k.seconds = (k.seconds ?? 0) + Math.round(end?.seconds ?? (clock() - start) / 1000);
+          remember();
+        }
+      }
+      keyboard?.take();
+      sort(game);
+      if (failure) toast = 'Stopped: ' + failure.message;
+      layout = shelfLayout(ui.cols, ui.rows);
+      surface.reset(); rested = clock();
+      if (end?.reason === 'left') return 'left';
+      pointer = ui.openPointer?.();
     }
-    let repeat = null;
+
     async function press(name, ctrl) {
-      dirty = true;
       if (name === 'f12' || ctrl && name === 'x') return 'left';
-      if (help) { help = false; return; }
-      if (name === 'up') return move(at - 1); if (name === 'down') return move(at + 1);
-      if (name === 'pageup') return move(at - 10); if (name === 'pagedown') return move(at + 10);
-      if (name === 'home') return move(0); if (name === 'end') return move(shelf.length - 1);
-      if (name === 'enter') { typing = false; return picked() && play(picked()); }
-      if (name === 'escape') { if (typing || query) { typing = false; query = ''; sort(); return; } return 'left'; }
+      if (help !== null) {
+        const page = Math.max(1, ui.rows - 2);
+        const by = { up: -1, down: 1, pageup: -page, pagedown: page }[name];
+        help = by && page < shelfHelp.length ? Math.max(0, Math.min(shelfHelp.length - page, help + by)) : null;
+        return invalidate();
+      }
+      if (name === 'up') return move(at - 1);
+      if (name === 'down') return move(at + 1);
+      if (name === 'pageup') return move(at - layout.list.h);
+      if (name === 'pagedown') return move(at + layout.list.h);
+      if (name === 'home') return move(0);
+      if (name === 'end') return move(shelf.length - 1);
+      if (name === 'enter') { typing = false; invalidate(); return picked() && play(picked()); }
+      if (name === 'escape') {
+        if (typing || query) { typing = false; query = ''; sort(); return; }
+        return 'left';
+      }
       if (typing) {
-        if (name === 'backspace') query = query.slice(0, -1); else if (name.length === 1 && query.length < 40) query += name; else return;
+        if (name === 'backspace') query = query.slice(0, -1);
+        else if (name.length === 1 && query.length < 40) query += name;
+        else return;
         return sort(null);
       }
       name = name.length === 1 ? name.toLowerCase() : name;
       if (name === 'q') return 'left';
-      if (name === '/') { typing = true; return; }
-      if (name === 'f1' || name === '?') { help = true; return; }
-      if (name === 'f' || name === '*') { const g = picked(); if (g) { about(g).favorite = !known(g).favorite; remember(); toast = known(g).favorite ? `${g.title} is a favorite` : `${g.title} is no longer a favorite`; const was = at, say = toast; sort(g); if (!shelf.includes(g)) move(was); toast = say; } return; }
-      if (name === 'tab' || name === 'right') { tab = (tab + 1) % tabs().length; at = top = 0; return sort(null); }
-      if (name === 'backtab' || name === 'left') { tab = (tab - 1 + tabs().length) % tabs().length; at = top = 0; return sort(null); }
+      if (name === '/') { typing = true; return invalidate(); }
+      if (name === 'f1' || name === '?') { help = 0; return invalidate(); }
+      if (name === 'f' || name === '*') return favorite();
+      if (name === 'p') {
+        if (ui.services.previews === false) toast = 'Previews disabled by host';
+        else {
+          settings.previews = previews = !previews;
+          remember(); preview = null; rested = clock();
+          toast = previews ? 'Live previews on' : 'Live previews off';
+        }
+        return invalidate();
+      }
+      if (name === '0') return change(0);
+      if (name === '1') return change(tabs.length - 2);
+      if (name === '2') return change(tabs.length - 1);
+      if (name === 'tab' || name === 'right') return change(tab + 1);
+      if (name === 'backtab' || name === 'left') return change(tab - 1);
       if (name === ' ' || name === 'x' || name === 'k') return picked() && play(picked());
     }
 
-    let shown = -Infinity;
-    for (;;) {
-      const now = clock();
-      if (games.changed?.()) { all = await (typeof games === 'function' ? games() : games); sort(); }
-      if (picked() !== preview?.game && now - rested >= DWELL && picked()) look(picked());
-      run(now);
-      // While you move through the list the picture waits, so keys stay quick on a slow line.
-      if ((dirty || preview?.fresh && now - shown >= 1000 / Math.min(paints, 20, link?.maxFPS ?? ui.capabilities?.maxFPS ?? 60) - 4) && pace.ready()) { if (preview) preview.fresh = false; dirty = false; paint(); shown = now; }
-      stats?.({ playing: false, picked: picked()?.title, count: shelf.length, tab: tabs()[tab].name, typing, preview: !!preview?.core, painted: pace.painted });
+    function point(event) {
+      if (event.revision !== revision || event.alt || event.ctrl || event.shift) return;
+      if (event.action === 'wheel') return press(event.deltaRows > 0 ? 'down' : 'up');
+      if (event.action !== 'press' || event.button !== 0) return;
+      const hit = targets.find(t => event.col >= t.x && event.col < t.x + t.w && event.row >= t.y && event.row < t.y + t.h);
+      if (!hit) return;
+      if (typing && (hit.action === '/' || hit.action === 'p')) return;
+      if (hit.action === 'tabAt') return change(hit.index);
+      if (hit.action === 'favorite') { move(hit.index); return favorite(); }
+      if (hit.action === 'row') return hit.index === at ? press('enter') : move(hit.index);
+      return press(hit.action);
+    }
 
-      if (repeat && now >= repeat.next) { repeat.next = now + 55; const end = await press(repeat.name); if (end) return { reason: end }; }
-      const busy = preview?.lit || dirty || keyboard?.real || keyboard && !preview?.core;
-      const event = await ui.key(busy ? 16 : preview?.core ? 200 : 40);
-      for (const k of keyboard?.take() ?? []) {
-        if (!k.down) { if (repeat?.name === k.name) repeat = null; continue; }
-        repeat = /^(up|down|pageup|pagedown|backspace)$/.test(k.name) ? { name: k.name, next: clock() + 350 } : null;
-        const end = await press(k.name); if (end) return { reason: end };
+    pointer = ui.openPointer?.();
+    try {
+      for (;;) {
+        const now = clock();
+        if (games.changed?.()) {
+          const current = tabs[tab].name;
+          all = await readGames(); tabs = categories();
+          tab = Math.max(0, tabs.findIndex(t => t.name === current));
+          sort();
+        }
+        run(now);
+        const ceiling = Math.min(paints, 20, link?.maxFPS ?? ui.capabilities?.maxFPS ?? 60);
+        if ((dirty || preview?.fresh) && allow(now, ceiling, pace)) {
+          if (preview) preview.fresh = false;
+          paint(); dirty = false;
+        }
+        const game = picked();
+        stats?.({ playing: false, picked: game?.title, count: shelf.length, tab: tabs[tab].name, typing, query,
+          favorite: !!game && !!known(game).favorite, resume: !!preview?.still, preview: !!preview?.core,
+          painted: pace.painted, previews: enabled(), help: help !== null });
+
+        if (repeat && now >= repeat.next) { repeat.next = now + 55; await press(repeat.name); }
+        const busy = preview?.lit && help === null || dirty || keyboard?.real;
+        const wait = busy ? 16 : preview?.core ? 200 : 40;
+        const input = pointer ? await pointer.read(wait) : null;
+        const event = pointer ? input?.key : await ui.key(wait);
+        const batch = launches;
+        for (const k of keyboard?.take() ?? []) {
+          if (!k.down) { if (repeat?.name === k.name) repeat = null; continue; }
+          repeat = /^(up|down|pageup|pagedown|backspace)$/.test(k.name) ? { name: k.name, next: clock() + 350 } : null;
+          const end = await press(k.name);
+          if (end) return { reason: end };
+          if (batch !== launches) break;
+        }
+        // A game may run until much later. Never apply the rest of the
+        // launching input batch to the shelf that replaced it.
+        if (batch !== launches) continue;
+        if (input?.kind === 'pointer') {
+          const end = await point(input);
+          if (end) return { reason: end };
+        }
+        if (!event) continue;
+        if (event.name === 'resize') {
+          layout = shelfLayout(ui.cols, ui.rows); surface.reset(); invalidate(); continue;
+        }
+        if (event.name === 'unknown') { if (event.seq === '\x1b[0n') pace.heard(); continue; }
+        const end = await press(event.name === 'char' ? event.ch : event.name === 'space' ? ' ' : event.name, event.ctrl);
+        if (end) return { reason: end };
       }
-      if (!event) continue;
-      if (event.name === 'resize') { surface.reset(); dirty = true; continue; }
-      if (event.name === 'unknown') { if (event.seq === '\x1b[0n') pace.heard(); continue; }
-      const end = await press(event.name === 'char' ? event.ch : event.name === 'space' ? ' ' : event.name, event.ctrl);
-      if (end) return { reason: end };
+    } finally {
+      preview = null;
+      previewDisplay?.clear();
+      pointer?.close();
     }
   };
 }

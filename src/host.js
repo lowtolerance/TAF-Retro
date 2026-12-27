@@ -48,7 +48,7 @@ export async function play(transport, app, services = {}) {
   const forced = services.colors === 16;
   if (detect === true && !forced && !transport.cells) {
     await detectClient(transport, { allow: {
-      keyboard: true,
+      keyboard: true, mouse: true, pixelMouse: true,
       kittyGraphics: graphics === 'auto',
       sixel: graphics === 'auto',
     } });
@@ -58,7 +58,10 @@ export async function play(transport, app, services = {}) {
   const classic = forced || caps.encoding === 'cp437' || caps.color === 16;
   const enhanced = !forced && caps.encoding === 'utf8' && !transport.cells && caps.kittyKeyboard === true;
   const session = new TerminalSession(transport, {
-    mouse: false, linkBytesPerSecond, diagnostics: !!onClientReport,
+    // TAF's mouse decoder and a custom Kitty decoder cannot own the
+    // same bytes. Keep release-aware gameplay when both are available.
+    mouse: !classic && !enhanced && !transport.cells && caps.mouse === 'sgr' ? 'sgr' : false,
+    linkBytesPerSecond, diagnostics: !!onClientReport,
     createDecoder: enhanced ? kittyDecoder(keyboard, {
       confirmed: true, interrupt: () => transport.kind === 'stdio' && transport.close(),
     }) : undefined,

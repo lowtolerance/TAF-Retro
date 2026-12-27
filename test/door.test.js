@@ -99,3 +99,45 @@ test('RGB door plays Domino, measures both protocols and returns to text', async
     rmSync(dir,{recursive:true,force:true});
   }
 });
+
+test('a missing RGB acknowledgement pauses the cartridge stream until the caller returns', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'retro-stall-'));
+  const child = fork(at('../src/door.js'), [], { serialization: 'advanced' });
+  const send = message => child.send({ id: 1, ...message });
+  let started = false, images = 0, streams = 0, resumed = false, end;
+  const until = async condition => {
+    for (let n = 0; n < 100 && !condition(); n++) await sleep(50);
+    assert.ok(condition(), 'door did not reach expected state');
+  };
+  try {
+    child.on('message', m => {
+      if (m.t === 'ready') send({ t: 'open', cols: 80, rows: 25, saves: dir, rgb565: true, sound: true });
+      if (m.t === 'probe') send({ t: 'heard' });
+      if (m.t === 'frame') {
+        send({ t: 'shown' });
+        if (!started) {
+          started = true;
+          for (const name of [...'/domino', 'enter']) send({ t: 'press', name, down: true });
+        }
+      }
+      if (m.t === 'rgb565') { images++; if (resumed) send({ t: 'shown' }); }
+      if (m.t === 'stream') streams++;
+      if (m.t === 'end') end = m.reason;
+    });
+    await until(() => images > 0 && streams > 0);
+    await sleep(900); // 700 ms grace plus a margin for the last IPC message
+    const before = streams;
+    await sleep(300);
+    assert.equal(images, 1);
+    assert.equal(streams, before);
+    resumed = true;
+    send({ t: 'shown' });
+    await until(() => images >= 3 && streams > before);
+    send({ t: 'close' });
+    await until(() => end);
+    assert.equal(end, 'closed');
+  } finally {
+    child.kill();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

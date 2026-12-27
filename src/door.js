@@ -40,7 +40,14 @@ async function open({ id, cols, rows, saves, maxFPS, colors, blocks, sound, rgb5
   const transport = new MemoryTransport({ cols, rows, cells: true }), keyboard = new Keyboard();
   // The in-process cell grid is IPC, not the physical display. Without
   // a board-supplied limit keep the original door cadence and shown ACKs.
-  const link = { maxFPS: Number.isInteger(maxFPS) && maxFPS >= 1 && maxFPS <= 60 ? maxFPS : 30, busy: false, heard: 0, since: 0, probe: () => send({ t: 'probe', id }) };
+  const link = {
+    maxFPS: Number.isInteger(maxFPS) && maxFPS >= 1 && maxFPS <= 60 ? maxFPS : 30,
+    busy: false, heard: 0, since: 0, probe: () => send({ t: 'probe', id }),
+    // Keep TAF's timer on wall time even when the caller's clock is
+    // frozen partway through a tick. No repeated 1 ms deadline polling.
+    wallClock: () => performance.now(),
+    get paused() { return this.busy && this.wallClock() - this.since > PAUSE_AFTER; },
+  };
   transport.write = grid => {
     const ch = Uint32Array.from(grid.ch, c => c ? c.codePointAt(0) : 0);
     link.busy = true; link.since = performance.now();
@@ -51,7 +58,7 @@ async function open({ id, cols, rows, saves, maxFPS, colors, blocks, sound, rgb5
   let lost = 0, seen = performance.now();
   const clock = () => {
     const now = performance.now();
-    if (link.busy && now - link.since > PAUSE_AFTER) lost += now - seen;
+    if (link.paused) lost += now - seen;
     seen = now;
     return now - lost;
   };

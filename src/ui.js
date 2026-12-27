@@ -1,36 +1,70 @@
-// The look: a gray plastic shell, a dark screen lens, dark red buttons and blue lettering.
-import { rgb } from '@lowtolerance/taf/term/screen';
+// Both palettes use dark backgrounds. Keep classic background indices below 8.
+import { hex } from '@lowtolerance/taf/term/screen';
+import { charWidth, strWidth } from '@lowtolerance/taf/term/width';
 import { dim } from './pixels.js';
 import { buttonHelp } from './systems.js';
 
-const paint = (color, index) => ({ color, index });
-const INK = {
-  shell: paint(rgb(200, 196, 188), 7), text: paint(rgb(44, 42, 52), 0), quiet: paint(rgb(112, 108, 112), 8), blue: paint(rgb(42, 48, 134), 4),
-  red: paint(rgb(150, 24, 78), 5), lit: paint(rgb(255, 255, 255), 15), lens: paint(rgb(70, 70, 82), 0), dark: paint(rgb(22, 22, 28), 0),
-  lamp: paint(rgb(255, 60, 60), 9), off: paint(rgb(120, 60, 66), 1), pale: paint(rgb(190, 188, 200), 7),
+const colors = {
+  shell: ['0c1020', 0], panel: ['141c30', 0], dark: ['060913', 0], line: ['303d59', 8],
+  text: ['edf3ff', 15], quiet: ['9eafcb', 7], mint: ['53f4cf', 14], red: ['ff846c', 4],
+  warm: ['ffcc73', 11], lit: ['060913', 15], select: ['53f4cf', 3], button: ['22314d', 4],
 };
-/** Colors for this terminal: exact, or one of the classic 16. */
-export const inks = classic => ({ ...Object.fromEntries(Object.entries(INK).map(([k, v]) => [k, classic ? v.index : v.color])), classic });
+export const inks = classic => ({
+  ...Object.fromEntries(Object.entries(colors).map(([name, [color, index]]) => [name, classic ? index : hex(color)])),
+  classic,
+});
 
-export const cut = (text, n) => text.length <= n ? text : n < 3 ? text.slice(0, Math.max(0, n)) : `${text.slice(0, n - 2).trimEnd()}..`;
+// A file name may include wide glyphs. Clip by cells, preserving the next column.
+export function cut(text, width) {
+  if (width <= 0) return '';
+  if (strWidth(text) <= width) return text;
+  const dots = width > 2 ? '..' : '';
+  let out = '', remaining = width - dots.length;
+  for (const ch of text) {
+    remaining -= charWidth(ch);
+    if (remaining < 0) break;
+    out += ch;
+  }
+  return out.trimEnd() + dots;
+}
 
-/** A window over the picture. rows: { text, value, title, on, quiet } */
+/** A window over the picture. Keep the focused command visible even at 20x6. */
 export function panel(s, rows, ink, { foot = '', wide = 0, scroll = null } = {}) {
-  const inner = Math.min(s.cols - 2, Math.max(wide, foot.length + 2, ...rows.map(r => r.text.length + (r.value !== undefined ? r.value.length + 3 : 0) + (r.title ? 2 : 5))));
-  const w = inner + 2, h = Math.min(s.rows, rows.length + 2), x = s.cols - w >> 1, y = Math.max(0, s.rows - h >> 1);
-  if (!ink.classic) dim(s, x + 1, y + 1, w, h, 0.4);
-  s.box(x, y, w, h, { fg: ink.quiet, bg: ink.shell }, { kind: ink.classic ? 'single' : 'round' });
-  const room = h - 2, on = rows.findIndex(r => r.on), top = Math.max(0, Math.min(rows.length - room, scroll ?? on - room + 2));
+  const w = Math.min(s.cols, Math.max(wide + 2, foot.length + 4, 20));
+  const h = Math.min(s.rows, rows.length + 2), x = s.cols - w >> 1, y = s.rows - h >> 1;
+  if (!ink.classic) dim(s, 0, 0, s.cols, s.rows, 0.32);
+  s.box(x, y, w, h, { fg: ink.mint, bg: ink.panel }, { kind: ink.classic ? 'single' : 'round' });
+  const room = Math.max(0, h - 2), on = rows.findIndex(r => r.on);
+  const top = Math.max(0, Math.min(rows.length - room, scroll ?? on - Math.floor(room / 2)));
   rows.slice(top, top + room).forEach((r, i) => {
-    const at = y + 1 + i, bg = r.on ? ink.red : ink.shell, fg = r.on ? ink.lit : r.quiet ? ink.quiet : ink.text;
-    if (r.on) s.fill(x + 1, at, inner, 1, ' ', { bg });
-    if (r.title) return void s.put(x + 1 + (inner - r.text.length >> 1), at, r.text, { fg: r.quiet ? ink.quiet : ink.blue, bg });
-    s.put(x + 3, at, cut(r.text, inner - 4), { fg, bg });
-    if (r.value !== undefined) s.put(x + inner - r.value.length, at, r.value, { fg: r.on ? ink.lit : ink.blue, bg });
+    const at = y + 1 + i, bg = r.on ? ink.select : ink.panel, fg = r.on ? ink.lit : r.quiet ? ink.quiet : ink.text;
+    if (r.title) {
+      s.center(at, cut(r.text, w - 4), { fg: r.quiet ? ink.quiet : ink.mint, bg }, x, w);
+      return;
+    }
+    if (r.on) {
+      s.fill(x + 1, at, w - 2, 1, ' ', { bg });
+      s.put(x + 1, at, '>', { fg, bg });
+    }
+    const value = cut(r.value ?? '', Math.max(w - 6 - strWidth(r.text), Math.floor((w - 6) / 2)));
+    s.put(x + 2, at, cut(r.text, w - 4 - (value ? strWidth(value) + 1 : 0)), { fg, bg });
+    if (value) s.put(x + w - 2 - strWidth(value), at, value, { fg: r.on ? ink.lit : ink.warm, bg });
   });
-  if (foot) s.put(x + (w - foot.length - 2 >> 1), y + h - 1, ` ${foot} `, { fg: ink.quiet, bg: ink.shell });
+  if (scroll !== null && rows.length > room) foot = w < 30 ? 'Up/Dn  Esc' : 'Up/Down scroll  Esc back';
+  if (foot) s.center(y + h - 1, ' ' + cut(foot, w - 4) + ' ', { fg: ink.quiet, bg: ink.panel }, x, w);
   return { x, y, w, h, top };
 }
+
+export const shelfHelp = [
+  { text: 'GAME LIBRARY', title: true },
+  { text: 'Choose a game', value: 'Up / Down' }, { text: 'Jump a page', value: 'PgUp / PgDn' },
+  { text: 'Change system', value: 'Left / Right' }, { text: 'Play or resume', value: 'Enter' },
+  { text: 'Find a game', value: '/' }, { text: 'Clear search', value: 'Esc' },
+  { text: 'Favorite', value: 'F' }, { text: 'Favorites', value: '1' }, { text: 'Recently played', value: '2' },
+  { text: 'All games', value: '0' }, { text: 'Live previews', value: 'P' },
+  { text: 'Game controls', value: 'F1 in game' }, { text: 'Leave', value: 'Q' },
+  { text: 'github.com/lowtolerance/TAF-Retro', title: true, quiet: true },
+];
 
 /** All the keys. In a game the buttons are the ones that system has. */
 export const helpFor = system => [

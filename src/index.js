@@ -6,3 +6,4 @@ export { PixelSurface, BLOCKS, QUALITY, dim } from './pixels.js';
 export { Keyboard, kittyDecoder, KEYS_ON, KEYS_OFF } from './keyboard.js';
 export { play, linkFor, folderStorage } from './host.js';
 export { scan, unzip, loadCore, GAMES } from './library.js';
+export { retroSound } from './audio.js';

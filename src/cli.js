@@ -18,7 +18,9 @@ const usage = `Usage: taf-retro [folders or games] [options]
   --blocks <kind>   half, quadrant (default) or sextant (sharpest, if your font has it)
   --bytes-per-second <n> soft per-caller terminal output budget
   --diagnostics     print the terminal session report on stderr after exit
-  --detect          negotiate key releases before gameplay
+  --detect          negotiate key releases and shelf pointer support
+  --audio           request speakers on this local interactive terminal only
+  --no-preview      keep the shelf still without starting emulators
   --ansi            classic BBS terminal: 16 colors and CP437 blocks
   --saves <dir>     where saves go (default: saves)
   --telnet          let callers play over Telnet, on this computer only unless you add --host
@@ -29,7 +31,7 @@ const usage = `Usage: taf-retro [folders or games] [options]
 Without a folder it looks in games.`;
 let parsed;
 try {
-  parsed = parseArgs({ allowPositionals: true, options: { 'bytes-per-second': { type: 'string' }, diagnostics: { type: 'boolean' }, detect: { type: 'boolean' }, graphics: { type: 'string', default: 'text' }, cell: { type: 'string' }, blocks: { type: 'string' }, ansi: { type: 'boolean' }, saves: { type: 'string', default: 'saves' }, telnet: { type: 'boolean' }, web: { type: 'boolean' },
+  parsed = parseArgs({ allowPositionals: true, options: { audio: { type: 'boolean' }, 'no-preview': { type: 'boolean' }, 'bytes-per-second': { type: 'string' }, diagnostics: { type: 'boolean' }, detect: { type: 'boolean' }, graphics: { type: 'string', default: 'text' }, cell: { type: 'string' }, blocks: { type: 'string' }, ansi: { type: 'boolean' }, saves: { type: 'string', default: 'saves' }, telnet: { type: 'boolean' }, web: { type: 'boolean' },
     port: { type: 'string' }, host: { type: 'string', default: '127.0.0.1' }, help: { type: 'boolean', short: 'h' } } });
 } catch (error) { console.error(`${error.message}\n\n${usage}`); process.exit(2); }
 const { values: flags, positionals } = parsed;
@@ -41,7 +43,15 @@ if (rate !== undefined && (!/^[1-9]\d*$/.test(rate) || !Number.isSafeInteger(Num
 if (flags.web && (rate !== undefined || flags.diagnostics)) {
   console.error('Terminal budgets and diagnostics apply to local and Telnet sessions.'); process.exit(2);
 }
+if (flags.audio && (flags.web || flags.telnet || !process.stdin.isTTY || !process.stdout.isTTY ||
+    process.env.SSH_CLIENT || process.env.SSH_CONNECTION || process.env.SSH_TTY)) {
+  console.error('--audio requires a local interactive terminal.'); process.exit(2);
+}
+if (flags.web && flags['no-preview']) {
+  console.error('Use P on the browser shelf to turn previews off.'); process.exit(2);
+}
 const terminalOptions = {
+  ...(flags['no-preview'] && { previews: false }),
   ...(rate !== undefined && { linkBytesPerSecond: Number(rate) }),
   ...(flags.diagnostics && { onClientReport: report => console.error(JSON.stringify(report)) }),
 };
@@ -72,7 +82,23 @@ try {
         sixel: flags.graphics === 'sixel', cellWidth, cellHeight
       };
     }
+    const engine = flags.audio ? await import('@lowtolerance/taf-audio') : null;
     const terminal = stdioTransport(flags.ansi ? { caps: makeCaps('ansi') } : {});
-    try { await play(terminal, createRetro({ games, core: loadCore, storage: folderStorage(flags.saves) }), services); } catch (error) { if (!(error instanceof Disconnected)) throw error; } finally { terminal.close(); }
+    let audio, audioError;
+    try {
+      if (engine) {
+        try {
+          audio = engine.createLocalAudio({ onerror: e => { audioError = e; } });
+          services.audio = audio.service;
+        } catch (error) { audioError = error; }
+      }
+      await play(terminal, createRetro({ games, core: loadCore, storage: folderStorage(flags.saves) }), services);
+    } catch (error) {
+      if (!(error instanceof Disconnected)) throw error;
+    } finally {
+      terminal.close();
+      await audio?.close();
+      if (audioError) console.error('Local audio unavailable:', audioError.message);
+    }
   }
 } catch (error) { console.error(error.message); process.exitCode = 1; }

@@ -1,5 +1,8 @@
 // The browser host. The app is the same one that runs in a terminal. Here TAF hands over its cell
 // grid, and this file paints it, feeds in keys and touches, and plays the sound.
+import './shims.js';
+import { nativeDisplay } from './display.js';
+import { browserInput } from './app/controller.js';
 import { TerminalSession } from '@lowtolerance/taf/session';
 import { runApp } from '@lowtolerance/taf/runtime';
 import { EventEmitter } from 'node:events';
@@ -13,18 +16,24 @@ document.body.classList.toggle('touch', touch);
 
 // ---- painting ----
 const pack = c => 0xff000000 | (c & 255) << 16 | c & 0xff00 | c >> 16 & 255; // to the canvas byte order
-const SHELL = 0xc8c4bc, INK = 0x2c2a34, color = (c, base) => c < 0 ? base : c & 0xffffff;
+const SHELL = 0x0c1020, INK = 0xedf3ff, color = (c, base) => c < 0 ? base : c & 0xffffff;
 // Every block character as a 2 by 6 grid, which holds halves, quarters and sixths exactly.
 const BLOCKS = new Map([[' ', 0]]), LINES = new Map([['─', 3], ['│', 12], ['╭', 10], ['╮', 9], ['╰', 6], ['╯', 5]]); // left 1, right 2, up 4, down 8
 [...' ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█'].forEach((ch, m) => { let bits = 0; for (let y = 0; y < 6; y++) for (let x = 0; x < 2; x++) if (m >> (y < 3 ? 0 : 2) + x & 1) bits |= 1 << 2 * y + x; BLOCKS.set(ch, bits); });
 for (let i = 0; i < 60; i++) { let m = i + 1; if (m >= 21) m++; if (m >= 42) m++; let bits = 0; for (let y = 0; y < 6; y++) for (let x = 0; x < 2; x++) if (m >> 2 * (y >> 1) + x & 1) bits |= 1 << 2 * y + x; BLOCKS.set(String.fromCodePoint(0x1fb00 + i), bits); }
 const small = document.createElement('canvas'), sctx = small.getContext('2d', { alpha: false });
-let image, px, grid = null;
+let image, px, grid = null, visible;
 function paint() {
-  if (!grid) return;
-  const { cols, rows, ch, fg, bg } = grid, dpr = Math.min(3, devicePixelRatio || 1), W = Math.round(canvas.clientWidth * dpr), H = Math.round(canvas.clientHeight * dpr);
+  if (!grid && !display.active) return;
+  const dpr = Math.min(3, devicePixelRatio || 1), W = Math.round(canvas.clientWidth * dpr), H = Math.round(canvas.clientHeight * dpr);
   if (!W || !H) return;
   if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+  const preview = !state.playing && previewDisplay.active;
+  const mode = display.active || preview ? 'pixels' : 'text';
+  if (canvas.dataset.display !== mode) canvas.dataset.display = mode;
+  if (display.paint(ctx, W, H)) { visible = grid = null; return; }
+  visible = grid;
+  const { cols, rows, ch, fg, bg } = grid;
   if (!px || small.width !== cols * 2 || small.height !== rows * 6) { small.width = cols * 2; small.height = rows * 6; image = sctx.createImageData(cols * 2, rows * 6); px = new Uint32Array(image.data.buffer); }
   const words = [], line = cols * 2;
   for (let i = 0, y = 0; y < rows; y++) for (let x = 0; x < cols; x++, i++) {
@@ -45,15 +54,19 @@ function paint() {
     if (part & 1) ctx.fillRect(x0, my, mx - x0 + thick, thick); if (part & 2) ctx.fillRect(mx, my, x1 - mx, thick);
     if (part & 4) ctx.fillRect(mx, y0, thick, my - y0 + thick); if (part & 8) ctx.fillRect(mx, my, thick, y1 - my);
   }
+  if (preview) previewDisplay.paint(ctx, W, H);
 }
 let asked = false;
 const later = () => { if (!asked) { asked = true; requestAnimationFrame(() => { asked = false; paint(); }); } };
+
+const makeCanvas = () => document.createElement('canvas');
+const display = nativeDisplay(makeCanvas, later), previewDisplay = nativeDisplay(makeCanvas);
 
 // ---- the terminal this page pretends to be ----
 // Big cells for reading, small ones for playing: enough that every line of the game is drawn.
 let state = {};
 function size() {
-  const w = $('stage').clientWidth, h = $('stage').clientHeight, style = canvas.style;
+  const w = Math.max(1, $('stage').clientWidth), h = Math.max(1, $('stage').clientHeight), style = canvas.style;
   style.height = style.top = style.width = style.left = '';
   if (state.playing && !state.menu) {
     // Only as many rows and columns as the picture needs. TAF allows 300 by 120.
@@ -67,8 +80,9 @@ function size() {
 }
 class Page extends EventEmitter {
   kind = 'page'; cells = true; closed = false;
+  reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   constructor() { super(); Object.assign(this, size()); }
-  write(cells) { grid = cells; later(); return true; }
+  write(cells) { display.clear(); grid = cells; later(); return true; }
   resize() { const s = size(); if (s.cols !== this.cols || s.rows !== this.rows) { Object.assign(this, s); this.emit('resize', s); } later(); }
   close() { if (!this.closed) { this.closed = true; this.emit('close'); } }
 }
@@ -141,33 +155,94 @@ addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', 
 
 // ---- keys and touch ----
 const keyboard = new Keyboard(); keyboard.real = true;
+const input = browserInput(keyboard, () => state);
+const tap = name => { input.event('tap', name, true); input.event('tap', name, false); };
+function selectMode(native) {
+  display.enabled = previewDisplay.enabled = native;
+  updateMode();
+  if (!state.playing) page?.emit('key', {name:'resize'}); // refresh a still preview too
+  canvas.focus();
+}
+function updateMode() {
+  $('text').setAttribute('aria-pressed', String(!display.enabled));
+  $('pixels').setAttribute('aria-pressed', String(display.enabled));
+}
+$('text').onclick = () => selectMode(false);
+$('pixels').onclick = () => selectMode(true);
+$('action').onclick = () => {
+  canvas.focus();
+  if (state.playing) tap('escape'); else $('file').click();
+};
+
+// Only the last frame actually painted owns the hit map. TAF also validates
+// its revision at delivery, including after a resize or a screen change.
+function pointer(e) {
+  if (state.playing || !visible?.pointerRevision || !page || e.ctrlKey) return;
+  const wheel = e.type === 'wheel';
+  if (wheel ? !e.deltaY : !e.isPrimary || e.button !== 0) return;
+  const box = canvas.getBoundingClientRect();
+  if (!box.width || !box.height) return;
+  const col = Math.floor((e.clientX - box.left) * visible.cols / box.width);
+  const row = Math.floor((e.clientY - box.top) * visible.rows / box.height);
+  e.preventDefault();
+  if (!wheel && !state.typing) canvas.focus();
+  page.emit('pointer', {kind: 'pointer', revision: visible.pointerRevision, col, row,
+    action: wheel ? 'wheel' : 'press', button: wheel ? null : 0, deltaRows: wheel ? Math.sign(e.deltaY) : 0,
+    shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey});
+}
+canvas.addEventListener('pointerdown', pointer);
+canvas.addEventListener('wheel', pointer, { passive: false });
+
+// Native input lets a phone bring up its soft keyboard. Mirror replacements
+// (including paste and the clear button) as regular shelf editing operations.
+const search = $('search');
+let entered = '';
+search.addEventListener('focus', () => { if (!state.typing) tap('/'); });
+search.addEventListener('input', () => {
+  const next = search.value.slice(0, 40);
+  let same = 0;
+  while (same < next.length && next[same] === entered[same]) same++;
+  for (let i = same; i < entered.length; i++) tap('backspace');
+  for (const ch of next.slice(same)) tap(ch);
+  entered = next;
+});
 const NAMES = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'enter', Escape: 'escape', Tab: 'tab', Backspace: 'backspace', PageUp: 'pageup', PageDown: 'pagedown', Home: 'home', End: 'end' };
 const pressed = new Map();
 addEventListener('keydown', e => {
-  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+  if (e.target instanceof HTMLButtonElement && ['Enter', ' ', 'Tab'].includes(e.key)) return;
+  if (e.target === search && !['Enter', 'Escape', 'ArrowDown', 'ArrowUp'].includes(e.key)) return;
+  if (e.key === 'F4') { e.preventDefault(); if (!e.repeat) selectMode(!display.enabled); return; }
   const name = NAMES[e.key] ?? (/^F[123]$/.test(e.key) ? e.key.toLowerCase() : e.key.length === 1 ? e.key.toLowerCase() : null);
   if (!name) return;
   e.preventDefault();
   if (e.repeat || pressed.has(e.code)) return;
   if (name === 'o' && !state.playing && !state.typing) return $('file').click();
-  pressed.set(e.code, name); keyboard.event(name === 'tab' && e.shiftKey ? 'backtab' : name, true);
+  const key = name === 'tab' && e.shiftKey ? 'backtab' : name;
+  pressed.set(e.code, key); input.event(e.code, key, true);
 });
-addEventListener('keyup', e => { const name = pressed.get(e.code); if (name) { pressed.delete(e.code); keyboard.event(name, false); } });
-const letGo = () => { for (const name of pressed.values()) keyboard.event(name, false); pressed.clear(); };
+addEventListener('keyup', e => { const name = pressed.get(e.code); if (name) { pressed.delete(e.code); input.event(e.code, name, false); } });
+const letGo = () => {
+  input.reset(); pressed.clear();
+  for (const button of document.querySelectorAll('#pads .on')) button.classList.remove('on');
+};
 addEventListener('blur', letGo);
-document.addEventListener('visibilitychange', () => { if (document.hidden) { letGo(); if (state.playing && !state.menu) keyboard.event('escape', true); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { letGo(); if (state.playing && !state.menu) tap('escape'); } });
 
 const buzz = () => { try { navigator.vibrate?.(8); } catch {} };
 function press(b) {
   let on = null;
   const set = down => {
-    if (!!on === down) return;
-    if (down) { on = b.name || b.dataset.key; buzz(); if (on === 'add') { on = null; return; } keyboard.event(on, true); } else { keyboard.event(on, false); on = null; }
+    if (!down && !on) return;
+    if (down) { on = b.name || b.dataset.key; buzz(); if (on === 'add') { on = null; return; } input.event(b, on, true); } else { input.event(b, on, false); on = null; }
     b.classList.toggle('on', down);
   };
   b.addEventListener('pointerdown', e => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch {} set(true); });
   for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(n, () => set(false));
-  b.addEventListener('click', () => { if (b.name === 'add') $('file').click(); });
+  b.addEventListener('click', e => {
+    if (b.name === 'add') $('file').click();
+    else if (!e.detail) tap(b.name || b.dataset.key); // accessibility activation
+  });
   b.addEventListener('keydown', e => e.stopPropagation());
 }
 for (const b of document.querySelectorAll('[data-key]')) press(b);
@@ -183,8 +258,8 @@ function rounds(system) {
 {
   const cross = $('cross'), on = new Set(); let id = null;
   const want = names => {
-    for (const n of [...on]) if (!names.includes(n)) { on.delete(n); keyboard.event(n, false); }
-    for (const n of names) if (!on.has(n)) { on.add(n); keyboard.event(n, true); buzz(); }
+    for (const n of [...on]) if (!names.includes(n)) { on.delete(n); input.event('dpad:' + n, n, false); }
+    for (const n of names) if (!on.has(n)) { on.add(n); input.event('dpad:' + n, n, true); buzz(); }
     for (const i of cross.children) i.classList.toggle('on', on.has(i.className.split(' ')[0]));
   };
   const move = e => {
@@ -195,7 +270,11 @@ function rounds(system) {
   };
   cross.addEventListener('pointerdown', e => { e.preventDefault(); id = e.pointerId; try { cross.setPointerCapture(id); } catch {} move(e); });
   cross.addEventListener('pointermove', e => { if (e.pointerId === id) move(e); });
-  for (const n of ['pointerup', 'pointercancel']) cross.addEventListener(n, () => { id = null; want([]); });
+  for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) cross.addEventListener(n, e => {
+    if (e.pointerId === id) { id = null; want([]); }
+  });
+  addEventListener('blur', () => { id = null; want([]); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { id = null; want([]); } });
 }
 new ResizeObserver(() => { page ? page.resize() : later(); }).observe($('stage'));
 
@@ -203,24 +282,60 @@ new ResizeObserver(() => { page ? page.resize() : later(); }).observe($('stage')
 function label() {
   const playing = state.playing; rounds(playing && !state.menu ? state.system : null);
   document.body.classList.toggle('playing', !!playing);
+  $('action').textContent = playing ? state.menu ? 'Back' : 'Menu' : 'Add game';
   const set = (id, text, key) => { const b = $(id); if (b.textContent !== text) b.textContent = text; b.name = key; };
-  set('select', playing ? 'Select' : 'System', 'tab'); set('begin', playing ? 'Start' : 'Play', 'enter');
-  set('third', playing ? 'Rewind' : 'Favorite', playing ? 'r' : 'f'); set('fourth', playing ? 'Menu' : 'Add game', playing ? 'escape' : 'add');
+  set('select', playing ? 'Select' : 'System', 'tab');
+  set('begin', playing ? state.menu ? 'Choose' : 'Start' : state.resume ? 'Resume' : 'Play', 'enter');
+  if (playing) {
+    if (state.system.keypad || state.menu) set('third', 'Keys', 'f1');
+    else set('third', 'Rewind', 'r');
+    set('fourth', state.menu ? 'Back' : 'Menu', 'escape');
+  } else {
+    if (state.typing) set('third', 'Clear', 'escape');
+    else set('third', 'Favorite', 'f');
+    set('fourth', 'Add game', 'add');
+  }
 }
 
-const hint = game => touch ? game?.about ?? '' : 'Enter play   F favorite   / search   Tab system   O add a game   F1 keys';
+const hint = game => game?.about || (game?.by ? 'by ' + game.by : 'Tap a title to select, tap again to play');
 let page;
 async function start() {
   await openStore();
   shelf = (await (await fetch('./games.json')).json()).map(g => ({ ...g, load: () => g.pack ? once(roms, 'tiny', () => fetchBytes('./roms/tiny.bin')).then(all => all.slice(g.pack[0], g.pack[0] + g.pack[1])) : once(roms, g.id, () => fetchBytes(`./roms/${g.id}.bin`)) }));
   page = new Page();
-  const stats = now => { const before = state; state = window.retroStats = now; if (before.playing !== now.playing || before.menu !== now.menu) { label(); page.resize(); } };
+  const stats = now => {
+    const before = state;
+    state = window.retroStats = now;
+    if (before.playing !== now.playing || before.menu !== now.menu || before.typing !== now.typing) {
+      input.reset();
+      label();
+      page.resize();
+      if (touch && now.typing) search.focus();
+      if (!now.typing) search.blur();
+    } else if (before.resume !== now.resume) label();
+    if (!now.playing && now.query !== undefined && now.query !== entered) search.value = entered = now.query;
+    // A failed canvas allocation in either path switches both back to text.
+    if (display.enabled !== previewDisplay.enabled) display.enabled = previewDisplay.enabled = false;
+    const source = now.playing ? display : previewDisplay;
+    const size = source.active ? source.resolution + ' px' : page.cols + ' × ' + page.rows + ' cells';
+    const status = now.playing ? now.system.name + (now.menu ? ' · Paused' : ' · ' + size) : size;
+    if ($('status').textContent !== status) $('status').textContent = status;
+    if (now.picked !== before.picked || now.playing !== before.playing)
+      canvas.setAttribute('aria-label', now.playing ? now.system.name : 'Game library, ' + (now.picked ?? 'no selection'));
+    if ($('pixels').getAttribute('aria-pressed') !== String(display.enabled)) updateMode();
+  };
   label();
   for (;;) { // leaving the shelf brings it back: a page has nowhere else to go
-    const session = new TerminalSession(page);
-    const end = await runApp(session, createRetro({ games, core, storage }), { keyboard, sound, blocks: 'sextant', paints: 60, stats, note, hint });
+    const session = new TerminalSession(page, { mouse: true });
+    // In-process rendering is independent of TAF's network cell transport budget.
+    const end = await runApp(session, createRetro({ games, core, storage }), {
+      keyboard, sound, display, previewDisplay, blocks: 'sextant', paints: 60, link: { maxFPS: 60 },
+      stats, note, browser: true, touch, ...(touch && { hint }),
+    });
+    input.reset();
     if (page.closed) return end;
+    visible = null;
     page.close(); page = new Page();
   }
 }
-start().catch(error => { note(`TAF-Retro stopped: ${error.message}`); console.error(error); });
+start().finally(() => input.dispose()).catch(error => { note(`TAF-Retro stopped: ${error.message}`); console.error(error); });
