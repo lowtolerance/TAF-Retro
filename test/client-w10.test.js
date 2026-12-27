@@ -69,3 +69,31 @@ test('auto graphics uses reported Sixel geometry independently of keys',async ()
   await result;
   t.close();
 });
+
+test('16-color UTF-8 keeps independently granted key phases without upgrading graphics', async () => {
+  for (const [profile,kittyKeyboard,forced,cells,enabled] of [
+    ['modern',true,false,false,true],
+    ['modern',false,false,false,false],
+    ['modern',true,true,false,false],
+    ['modern',true,false,true,false],
+    ['ansi',true,false,false,false],
+  ]) {
+    const caps = makeCaps(profile,{color:16,kittyKeyboard,kittyGraphics:true});
+    const t = new MemoryTransport({caps,cells});
+    try {
+      await play(t, async ui => {
+        assert.equal(ui.services.colors,16);
+        assert.equal(ui.services.display,undefined);
+        assert.equal(take(t).includes(KEYS_ON),enabled);
+        if (enabled) {
+          t.send('\x1b[119;1:1u\x1b[119;1:3u');
+          assert.deepEqual(ui.services.keyboard.take(),[{name:'w',down:true},{name:'w',down:false}]);
+        } else {
+          t.send(cells ? {name:'up'} : '\x1b[A');
+          assert.equal((await ui.key(1000)).name,'up');
+        }
+      }, {graphics:'auto', ...(forced && {colors:16})});
+      assert.equal(take(t).includes(KEYS_OFF),enabled);
+    } finally { t.close(); }
+  }
+});

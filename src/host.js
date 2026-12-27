@@ -44,7 +44,7 @@ export async function play(transport, app, services = {}) {
   const keyboard = new Keyboard();
   const { caps } = transport;
   const classic = forced || caps.encoding === 'cp437' || caps.color === 16;
-  const enhanced = !classic && !transport.cells && caps.kittyKeyboard === true;
+  const enhanced = !forced && caps.encoding === 'utf8' && !transport.cells && caps.kittyKeyboard === true;
   const session = new TerminalSession(transport, {
     mouse: false,
     createDecoder: enhanced ? kittyDecoder(keyboard, {
