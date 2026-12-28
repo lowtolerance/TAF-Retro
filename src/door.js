@@ -35,7 +35,7 @@ const callers = new Map(), free = scan(GAMES).filter(g => g.source), ids = new S
 const games = [...free, ...process.env.RETRO_GAMES ? scan(process.env.RETRO_GAMES).filter(g => !ids.has(g.id)) : []];
 const send = message => { if (process.connected) process.send(message, () => {}); };
 
-async function open({ id, cols, rows, saves, destination, maxFPS, colors, blocks, sound, rgb565 }) {
+async function open({ id, cols, rows, saves, destination, maxFPS, colors, blocks, sound, rgb565, previewPixels }) {
   if (callers.has(id)) return;
   const transport = new MemoryTransport({ cols, rows, cells: true }), keyboard = new Keyboard();
   // The in-process cell grid is IPC, not the physical display. Without
@@ -48,10 +48,25 @@ async function open({ id, cols, rows, saves, destination, maxFPS, colors, blocks
     wallClock: () => performance.now(),
     get paused() { return this.busy && this.wallClock() - this.since > PAUSE_AFTER; },
   };
+  // Couple the optional preview to its own shelf grid and shown receipt.
+  // The grid remains complete for clients that cannot display this frame.
+  let preview;
+  const previewDisplay = {
+    clear() { preview = undefined; },
+    show({ pixels, width, height, pitch = width }, cols, rows, { area, system }) {
+      if (!enabled || pixels.length > 524288) return false;
+      const trim = system.trim ?? 0;
+      if (height <= 2 * trim) return false;
+      preview = { area, width, height: height - 2 * trim, pitch,
+        pixels: pixels.slice(trim * pitch, (height - trim) * pitch) };
+      return false;
+    }
+  };
   transport.write = grid => {
     const ch = Uint32Array.from(grid.ch, c => c ? c.codePointAt(0) : 0);
     link.busy = true; link.since = performance.now();
-    send({ t: 'frame', id, cols: grid.cols, rows: grid.rows, ch, fg: grid.fg, bg: grid.bg, at: grid.at });
+    send({ t: 'frame', id, cols: grid.cols, rows: grid.rows, ch, fg: grid.fg, bg: grid.bg, at: grid.at, ...(preview && { preview }) });
+    preview = undefined;
     return true;
   };
   // Time stands still while nobody is looking.
@@ -80,7 +95,7 @@ async function open({ id, cols, rows, saves, destination, maxFPS, colors, blocks
     }
   };
   callers.get(id).fallback = () => { enabled = false; display.clear(); };
-  const services = { ...(enabled && { display }), keyboard, link, blocks, ...(colors && { colors }), ...(sound && { sound: squeeze(data => send({ t: 'stream', id, rate: RATE, data })) }) };
+  const services = { ...(enabled && { display }), ...(enabled && previewPixels === true && { previewDisplay }), keyboard, link, blocks, ...(colors && { colors }), ...(sound && { sound: squeeze(data => send({ t: 'stream', id, rate: RATE, data })) }) };
   let end;
   try { end = await runApp(new TerminalSession(transport), createRetro({ games, destination, core: loadCore, storage: folderStorage(saves), clock }), services); }
   catch (error) { end = error instanceof Disconnected ? { reason: 'closed' } : { reason: 'error', error }; }
