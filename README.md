@@ -2,7 +2,7 @@
 
 Play games for 18 retro systems in your terminal or browser with this [TAF](https://github.com/lowtolerance/TAF) application. Browse the library with a keyboard, mouse, touch screen or standard browser gamepad. The shelf shows a live preview or the place you saved. Games start in text mode. In a browser, **F4** or **Pixels** switches the preview and the game to the original framebuffer. **Text** switches back without restarting the game.
 
-This branch uses the [consolidated TAF 1.6 candidate](https://github.com/lowtolerance/TAF/pull/76). The SDK still reports a development package version. See [host integration and testing](W10.9.md) for the exact revision and capabilities.
+This branch uses the [TAF 1.6 R1 candidate](https://github.com/lowtolerance/TAF/commit/688c2c0bd3359e7cdb67fa08dcd0c71498060a99). The SDK still reports a development package version. See [host integration and testing](W10.9.md) for the exact revision and capabilities.
 
 | System | Files | Free games included |
 | --- | --- | --- |
