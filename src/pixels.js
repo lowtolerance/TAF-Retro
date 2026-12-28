@@ -142,6 +142,19 @@ export class PixelSurface {
     let changed = 0, lastF = rgb(0, 0, 0), lastK = lastF; // the colors a terminal is already using
     for (let n = 0; n < this.#n; n++) {
       const p = n * size;
+      // A solid tile must not inherit a nearby shade from the previous
+      // cell (even across rows), or from a sprite in the previous frame.
+      let solid = true;
+      for (let i = 1; i < size; i++) {
+        if (R[p+i] !== R[p] || G[p+i] !== G[p] || B[p+i] !== B[p]) { solid = false; break; }
+      }
+      if (solid) {
+        const bg = rgb(Math.round(R[p]), Math.round(G[p]), Math.round(B[p]));
+        if (M[n] !== 0 || K[n] !== bg) changed++;
+        M[n] = 0; F[n] = lastF; K[n] = lastK = bg;
+        screen.set(at.x + n % at.w, at.y + Math.floor(n / at.w), ' ', lastF, bg);
+        continue;
+      }
       if (keep && M[n] >= 0) { // does what is on screen still pass?
         const m = M[n], f = F[n], k = K[n];
         let ok = true;
