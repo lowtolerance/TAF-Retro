@@ -9,8 +9,13 @@ const colors = {
   text: ['edf3ff', 15], quiet: ['9eafcb', 7], mint: ['53f4cf', 14], red: ['ff846c', 4],
   warm: ['ffcc73', 11], lit: ['060913', 15], select: ['53f4cf', 3], button: ['22314d', 4],
 };
-export const inks = classic => ({
+import {tier} from './chrome.js'
+const indexed = {shell:233,panel:234,dark:232,line:238,text:231,quiet:249,mint:80,red:210,warm:221,lit:232,select:80,button:237}
+export const inks = (classic, caps) => ({
+
   ...Object.fromEntries(Object.entries(colors).map(([name, [color, index]]) => [name, classic ? index : hex(color)])),
+  ...(classic ? {} : tier(caps) === 1 ? indexed :
+    tier(caps) === 3 ? {mint:hex('89ffdf'),select:hex('89ffdf')} : {}),
   classic,
 });
 

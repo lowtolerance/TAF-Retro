@@ -38,7 +38,7 @@ export const names = game => ({ battery: `${game.id}.srm`, last: `${game.id}.las
  */
 export async function playGame(ui, { game, rom, module, storage, settings, clock = () => performance.now(), pace }) {
   const { keyboard, sound = retroSound(ui.services.audio), link, colors, stats, paints = 30 } = ui.services;
-  const classic = colors === 16 || ui.capabilities?.encoding === 'cp437' || ui.capabilities?.color === 16, ink = inks(classic);
+  const classic = colors === 16 || ui.capabilities?.encoding === 'cp437' || ui.capabilities?.color === 16, ink = inks(classic, ui.capabilities);
   const system = SYSTEMS[game.system], KEYS = keysFor(system), plain = game.system === 'gb', files = names(game);
   const shades = () => plain ? SHADES[settings.shades % SHADES.length].options : {};
   const core = new Core({ module, rom, name: nameFor(game), options: { ...system.options, ...shades(), ...game.options } });

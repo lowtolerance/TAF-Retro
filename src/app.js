@@ -23,7 +23,7 @@ export function createRetro({ games, core, storage, destination, clock = () => p
   return async function retro(ui) {
     const { keyboard, link, colors, stats, paints = 30, blocks } = ui.services;
     const classic = colors === 16 || ui.capabilities?.encoding === 'cp437' || ui.capabilities?.color === 16;
-    const ink = inks(classic), store = typeof storage === 'function' ? storage(ui) : storage;
+    const ink = inks(classic, ui.capabilities), store = typeof storage === 'function' ? storage(ui) : storage;
     let record;
     try { record = decode(store.read(RECORD)); } catch {}
     if (!record || typeof record !== 'object') record = {};
