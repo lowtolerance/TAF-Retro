@@ -19,6 +19,6 @@
   },
   "dependencies": {
     "@lowtolerance/taf-audio": "file:vendor/lowtolerance-taf-audio-0.3.0-dev.1.tgz",
-    "@lowtolerance/taf": "git+https://github.com/lowtolerance/TAF.git#64352b6fe2551636f63497582ce93beeee6acf97"
+    "@lowtolerance/taf": "git+https://github.com/lowtolerance/TAF.git#dd8a16bb451b0b8e035a9365b43f0c8289023933"
   }
 }
