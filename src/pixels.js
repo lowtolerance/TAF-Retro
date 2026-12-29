@@ -61,6 +61,38 @@ function remember(pixels, copy) {
   return copy;
 }
 
+// An integer grid of source/destination overlaps. Rounded boundaries make
+// a one-pixel stroke alternate between thick, thin and invisible as it moves.
+// Upscaling uses the nearest source pixel (never sample beyond a crop).
+function spans(n, from, length) {
+  const start = new Int32Array(n), end = new Int32Array(n);
+  const left = new Int32Array(n), right = new Int32Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = i * length, b = a + length;
+    if (n >= length) {
+      start[i] = from + Math.floor((a + length / 2) / n);
+      end[i] = start[i] + 1;
+      left[i] = right[i] = 1;
+    } else {
+      start[i] = from + Math.floor(a / n);
+      end[i] = from + Math.ceil(b / n);
+      left[i] = n - a % n;
+      right[i] = b % n || n;
+    }
+  }
+  return { start, end, left, right, whole: n, weight: n >= length ? 1 : length };
+}
+
+// Give thin light marks on dark fields and thin dark marks on light fields
+// the same edge contrast. RMS of the complement is the dark counterpart
+// of the light average. Uniform samples are unchanged.
+function resolvePart(sum, squares, count) {
+  const mean = sum / count, power = squares / count;
+  const light = Math.sqrt(power);
+  const dark = 255 - Math.sqrt(Math.max(0, 65025 - 510 * mean + power));
+  return mean + 0.35 * (light + dark - 2 * mean);
+}
+
 export class PixelSurface {
   #source;
   #key; #xs; #ys; #n = 0; #r; #g; #b; #mask; #fg; #bg; #five = new Float32Array(32); #six = new Float32Array(64); #gamma;
@@ -73,15 +105,14 @@ export class PixelSurface {
     if (key === this.#key) return;
     this.#key = key;
     this.#source = undefined;
-    const edges = (n, from, of) => Int32Array.from({ length: n + 1 }, (_, i) => from + Math.round(i * of / n));
-    this.#xs = edges(sw * shape.across, x, w); this.#ys = edges(sh * shape.down, y, h);
+    this.#xs = spans(sw * shape.across, x, w); this.#ys = spans(sh * shape.down, y, h);
     this.#n = sw * sh;
     const parts = this.#n * shape.across * shape.down;
     this.#r = new Float32Array(parts); this.#g = new Float32Array(parts); this.#b = new Float32Array(parts);
     this.#mask = new Int16Array(this.#n).fill(-1); this.#fg = new Int32Array(this.#n); this.#bg = new Int32Array(this.#n);
   }
 
-  // Reuse only the linear-light samples. Always apply the current quality
+  // Reuse only the sampled colors. Always apply the current quality
   // and repaint the target, which can be another screen or behind a menu.
   #sameSource(pixels, before, pitch, width, height) {
     if (!(pixels instanceof Uint16Array) || (before && !(before instanceof Uint16Array)) ||
@@ -97,21 +128,37 @@ export class PixelSurface {
     return false;
   }
 
-  // Average each part's pixels as light, so dark scenes keep their glow.
+  // Average spatial coverage in display space. Squaring a bright field
+  // before the average washes out fine dark outlines and small lettering.
+  // Keep linear-light blending between frames for blinking console sprites.
   #sample(pixels, before, w, across, sw, sh, down) {
     const xs = this.#xs, ys = this.#ys, L5 = this.#five, L6 = this.#six, R = this.#r, G = this.#g, B = this.#b;
-    const cols = sw * across, size = across * down;
+    const cols = sw * across, size = across * down, area = xs.weight * ys.weight;
     for (let j = 0; j < sh * down; j++) {
-      const y0 = ys[j], y1 = Math.max(ys[j + 1], y0 + 1), cy = Math.floor(j / down) * sw, pj = (j % down) * across;
+      const y0 = ys.start[j], y1 = ys.end[j], cy = Math.floor(j / down) * sw, pj = (j % down) * across;
       for (let i = 0; i < cols; i++) {
-        const x0 = xs[i], x1 = Math.max(xs[i + 1], x0 + 1);
-        let r = 0, g = 0, b = 0;
-        for (let y = y0; y < y1; y++) for (let at = y * w + x0, end = y * w + x1; at < end; at++) {
-          const c = pixels[at]; r += L5[c >> 11]; g += L6[c >> 5 & 63]; b += L5[c & 31];
-          if (before) { const c = before[at]; r += L5[c >> 11]; g += L6[c >> 5 & 63]; b += L5[c & 31]; }
+        const x0 = xs.start[i], x1 = xs.end[i];
+        let r = 0, g = 0, b = 0, pr = 0, pg = 0, pb = 0;
+        for (let y = y0; y < y1; y++) {
+          const dy = y === y0 ? ys.left[j] : y === y1 - 1 ? ys.right[j] : ys.whole;
+          for (let x = x0; x < x1; x++) {
+            const weight = dy * (x === x0 ? xs.left[i] : x === x1 - 1 ? xs.right[i] : xs.whole);
+            const at = y * w + x, c = pixels[at];
+            let cr = L5[c >> 11], cg = L6[c >> 5 & 63], cb = L5[c & 31];
+            if (before && before[at] !== c) {
+              const prev = before[at];
+              cr = Math.sqrt((cr * cr + L5[prev >> 11] ** 2) / 2);
+              cg = Math.sqrt((cg * cg + L6[prev >> 5 & 63] ** 2) / 2);
+              cb = Math.sqrt((cb * cb + L5[prev & 31] ** 2) / 2);
+            }
+            r += weight * cr; g += weight * cg; b += weight * cb;
+            pr += weight * cr * cr; pg += weight * cg * cg; pb += weight * cb * cb;
+          }
         }
-        const n = (y1 - y0) * (x1 - x0) * (before ? 2 : 1), to = (cy + (across === 2 ? i >> 1 : i)) * size + pj + (across === 2 ? i & 1 : 0);
-        R[to] = Math.sqrt(r / n); G[to] = Math.sqrt(g / n); B[to] = Math.sqrt(b / n);
+        const to = (cy + (across === 2 ? i >> 1 : i)) * size + pj + (across === 2 ? i & 1 : 0);
+        R[to] = resolvePart(r, pr, area);
+        G[to] = resolvePart(g, pg, area);
+        B[to] = resolvePart(b, pb, area);
       }
     }
   }
@@ -122,13 +169,13 @@ export class PixelSurface {
    * at: the cells to fill, { x, y, w, h }. Returns how many cells changed.
    */
   draw(screen, { pixels, pitch, width, height, before = null, crop = { x: 0, y: 0, w: width, h: height } }, at, { blocks = 'quadrant', classic = false, quality = 1, gamma = 1 } = {}) {
-    const shape = SHAPES[classic ? 'half' : blocks] ?? SHAPES.quadrant, { across, down, chars } = shape, size = across * down;
+    const shape = SHAPES[classic ? 'quadrant' : blocks] ?? SHAPES.quadrant, { across, down, chars } = shape, size = across * down;
     this.#layout(crop, at.w, at.h, shape, classic);
     if (gamma !== this.#gamma) {
       this.#gamma = gamma;
       this.#source = undefined;
-      for (let i = 0; i < 32; i++) this.#five[i] = (255 * (i / 31) ** (1 / gamma)) ** 2;
-      for (let i = 0; i < 64; i++) this.#six[i] = (255 * (i / 63) ** (1 / gamma)) ** 2;
+      for (let i = 0; i < 32; i++) this.#five[i] = 255 * (i / 31) ** (1 / gamma);
+      for (let i = 0; i < 64; i++) this.#six[i] = 255 * (i / 63) ** (1 / gamma);
     }
     if (!this.#sameSource(pixels, before, pitch, width, height))
       this.#sample(pixels, before, pitch, across, at.w, at.h, down);
@@ -194,18 +241,31 @@ export class PixelSurface {
   #classic(screen, at) {
     const table = classicTable(), R = this.#r, G = this.#g, B = this.#b;
     const look = (r, g, b) => table[Math.min(15, Math.round(r / 17)) << 8 | Math.min(15, Math.round(g / 17)) << 4 | Math.min(15, Math.round(b / 17))];
+    // CP437 has no quadrant glyphs, but has both horizontal and vertical
+    // splits. Score both against a shaded cell with the same VGA limits.
     for (let n = 0; n < this.#n; n++) {
-      const t = 2 * n, u = t + 1, x = at.x + n % at.w, y = at.y + Math.floor(n / at.w);
-      const gap = apart(R[t], G[t], B[t], [R[u], G[u], B[u]]);
-      const { mix } = look((R[t] + R[u]) / 2, (G[t] + G[u]) / 2, (B[t] + B[u]) / 2);
-      if (gap > 9000) { // the halves differ enough to be worth two solid colors
-        const a = look(R[t], G[t], B[t]), b = look(R[u], G[u], B[u]);
-        const up = apart(R[t], G[t], B[t], VGA[a.any]) + apart(R[u], G[u], B[u], VGA[b.dark]);
-        const over = apart(R[t], G[t], B[t], VGA[a.dark]) + apart(R[u], G[u], B[u], VGA[b.any]);
-        const blend = apart(R[t], G[t], B[t], mix.c) + apart(R[u], G[u], B[u], mix.c);
-        if (Math.min(up, over) < blend) { screen.set(x, y, up <= over ? '▀' : '▄', up <= over ? a.any : b.any, up <= over ? b.dark : a.dark); continue; }
+      const p = 4 * n, x = at.x + n % at.w, y = at.y + Math.floor(n / at.w);
+      const r = (R[p] + R[p+1] + R[p+2] + R[p+3]) / 4;
+      const g = (G[p] + G[p+1] + G[p+2] + G[p+3]) / 4;
+      const b = (B[p] + B[p+1] + B[p+2] + B[p+3]) / 4;
+      const { mix } = look(r, g, b);
+      let { ch, fg, bg } = mix, saving = 0;
+      for (const side of [1, 2]) {
+        const r0 = (R[p] + R[p+side]) / 2, g0 = (G[p] + G[p+side]) / 2, b0 = (B[p] + B[p+side]) / 2;
+        const r1 = 2*r-r0, g1 = 2*g-g0, b1 = 2*b-b0;
+        if (3*(r1-r0)**2 + 5*(g1-g0)**2 + 2*(b1-b0)**2 <= 9000) continue;
+        const a = look(r0, g0, b0), c = look(r1, g1, b1);
+        const front = apart(r0,g0,b0,VGA[a.any]) + apart(r1,g1,b1,VGA[c.dark]);
+        const back = apart(r0,g0,b0,VGA[a.dark]) + apart(r1,g1,b1,VGA[c.any]);
+        // Within-half variance cancels in the comparison to the same mix.
+        const gain = apart(r0,g0,b0,mix.c) + apart(r1,g1,b1,mix.c) - Math.min(front, back);
+        if (gain <= saving) continue;
+        saving = gain;
+        ch = side === 1 ? (front <= back ? '▀' : '▄') : (front <= back ? '▌' : '▐');
+        fg = front <= back ? a.any : c.any;
+        bg = front <= back ? c.dark : a.dark;
       }
-      screen.set(x, y, mix.ch, mix.fg, mix.bg);
+      screen.set(x, y, ch, fg, bg);
     }
     return this.#n;
   }

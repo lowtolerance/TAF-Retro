@@ -79,7 +79,8 @@ async function open({ id, cols, rows, saves, destination, maxFPS, colors, blocks
   };
   callers.set(id, { transport, keyboard, link });
   // Only opted-in hosts receive pixels. Terminal escape sequences never cross IPC.
-  let enabled = rgb565 === true && colors !== 16, active = false;
+  const granted = rgb565 === true && colors !== 16;
+  let enabled = granted, active = false;
   const display = {
     show({ pixels, width, height, pitch }) {
       if (!enabled || pixels.length > 524288) { this.clear(); return false; }
@@ -94,7 +95,10 @@ async function open({ id, cols, rows, saves, destination, maxFPS, colors, blocks
       active = false;
     }
   };
-  callers.get(id).fallback = () => { enabled = false; display.clear(); };
+  callers.get(id).setPixels = on => {
+    enabled = granted && on;
+    if (!enabled) display.clear();
+  };
   const services = { ...(enabled && { display }), ...(enabled && previewPixels === true && { previewDisplay }), keyboard, link, blocks, ...(colors && { colors }), ...(sound && { sound: squeeze(data => send({ t: 'stream', id, rate: RATE, data })) }) };
   let end;
   try { end = await runApp(new TerminalSession(transport), createRetro({ games, destination, core: loadCore, storage: folderStorage(saves), clock }), services); }
@@ -116,7 +120,7 @@ process.on('message', message => {
     keyboard.event(message.name, message.down, false, false, key);
   }
   else if (message.t === 'resize') transport.resize(message.cols, message.rows);
-  else if (message.t === 'textOnly') caller.fallback();
+  else if (message.t === 'textOnly' || message.t === 'rgb565') caller.setPixels(message.t === 'rgb565');
   else if (message.t === 'link' && Number.isInteger(message.maxFPS) && message.maxFPS >= 1 && message.maxFPS <= 60) link.maxFPS = message.maxFPS;
   else if (message.t === 'shown') link.busy = false;
   else if (message.t === 'heard') link.heard++;

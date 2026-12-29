@@ -112,6 +112,10 @@ test('RGB door plays Domino, measures both protocols and returns to text', async
     }
     for (let n=0; n<100 && !resumed; n++) await sleep(100);
     assert.ok(resumed && count >= 60, JSON.stringify({resumed,count,cleared}));
+    const before = count;
+    send({t:'rgb565'});
+    for (let n=0;n<60 && count===before;n++) await sleep(50);
+    assert.ok(count>before, 'the original pixel grant resumes after pressure clears');
     send({ t: 'close' });
     for (let n = 0; n < 60 && !end; n++) await sleep(50);
     assert.equal(end?.reason, 'closed');
