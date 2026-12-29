@@ -143,7 +143,7 @@ export function createRetro({ games, core, storage, destination, clock = () => p
       const gamma = 0.7 + settings.light * 0.15;
       if (help === null && previewDisplay?.show(frame, ui.cols, ui.rows, { system, gamma, area: fitArea })) return;
       surface.draw(ui.screen, { ...frame, crop: cropFor(system, frame, fitArea) }, fitArea, {
-        blocks: settings.blocks, classic, quality: pace.quality, gamma,
+        blocks: settings.blocks, classic, indexed: ui.capabilities?.color === 256, quality: pace.quality, gamma,
       });
     }
     function paint() {

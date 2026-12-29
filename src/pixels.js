@@ -1,3 +1,5 @@
+import { indexedRGB } from '@lowtolerance/taf/term/palette';
+import { paintPalette } from '@lowtolerance/taf/term/palette-fit';
 // A pixel surface for TAF, from TAF-DOOM, changed to take 16-bit pixels: 5 bits red, 6 green, 5 blue.
 //
 // A cell holds one character and two colors. Each cell's pixels are sorted into two groups, and it
@@ -23,28 +25,6 @@ export const BLOCKS = Object.keys(SHAPES);
 export const QUALITY = [
   { tolerance: 0, step: 1 }, { tolerance: 7, step: 4 }, { tolerance: 13, step: 8 }, { tolerance: 22, step: 12 }, { tolerance: 34, step: 20 },
 ];
-
-// ---- classic terminals: 16 colors, 8 backgrounds, and shading with ░▒▓ ----
-const VGA = [[0, 0, 0], [170, 0, 0], [0, 170, 0], [170, 85, 0], [0, 0, 170], [170, 0, 170], [0, 170, 170], [170, 170, 170],
-  [85, 85, 85], [255, 85, 85], [85, 255, 85], [255, 255, 85], [85, 85, 255], [255, 85, 255], [85, 255, 255], [255, 255, 255]];
-const apart = (r, g, b, c) => 3 * (r - c[0]) ** 2 + 5 * (g - c[1]) ** 2 + 2 * (b - c[2]) ** 2;
-let classic;
-function classicTable() { // 4096 colors -> the closest character and color pair
-  if (classic) return classic;
-  const mixes = [];
-  for (let bg = 0; bg < 8; bg++) for (let fg = 0; fg < 16; fg++) for (const [ch, part] of [['█', 1], ['▓', 0.7], ['▒', 0.45], ['░', 0.22]]) {
-    if (part === 1 ? bg : fg === bg) continue;
-    const spread = part === 1 ? 0 : apart(...VGA[fg], VGA[bg]) * 0.035; // prefer colors that blend
-    mixes.push({ ch, fg, bg, c: VGA[fg].map((v, i) => Math.sqrt(v * v * part + VGA[bg][i] ** 2 * (1 - part))), spread });
-  }
-  const pick = (list, r, g, b) => { let best, least = Infinity; for (const m of list) { const e = apart(r, g, b, m.c) + m.spread; if (e < least) { least = e; best = m; } } return best; };
-  const solid = VGA.map((c, i) => ({ fg: i, c, spread: 0 }));
-  classic = Array.from({ length: 4096 }, (_, i) => {
-    const c = [i >> 8, i >> 4 & 15, i & 15].map(v => v * 17);
-    return { mix: pick(mixes, ...c), any: pick(solid, ...c).fg, dark: pick(solid.slice(0, 8), ...c).fg };
-  });
-  return classic;
-}
 
 // At most 32 KiB per surface: one CHIP-8 frame pair. Larger pictures
 // go directly to the sampler. Cores routinely overwrite the same buffers.
@@ -168,9 +148,9 @@ export class PixelSurface {
    * crop: the part of the picture to show, { x, y, w, h }.
    * at: the cells to fill, { x, y, w, h }. Returns how many cells changed.
    */
-  draw(screen, { pixels, pitch, width, height, before = null, crop = { x: 0, y: 0, w: width, h: height } }, at, { blocks = 'quadrant', classic = false, quality = 1, gamma = 1 } = {}) {
+  draw(screen, { pixels, pitch, width, height, before = null, crop = { x: 0, y: 0, w: width, h: height } }, at, { blocks = 'quadrant', classic = false, indexed = false, quality = 1, gamma = 1 } = {}) {
     const shape = SHAPES[classic ? 'quadrant' : blocks] ?? SHAPES.quadrant, { across, down, chars } = shape, size = across * down;
-    this.#layout(crop, at.w, at.h, shape, classic);
+    this.#layout(crop, at.w, at.h, shape, classic ? 16 : indexed ? 256 : 0);
     if (gamma !== this.#gamma) {
       this.#gamma = gamma;
       this.#source = undefined;
@@ -179,7 +159,7 @@ export class PixelSurface {
     }
     if (!this.#sameSource(pixels, before, pitch, width, height))
       this.#sample(pixels, before, pitch, across, at.w, at.h, down);
-    if (classic) return this.#classic(screen, at);
+    if (classic || indexed) return paintPalette(screen, at, this.#r, this.#g, this.#b, chars, size, classic, this.#mask, this.#fg, this.#bg);
     const R = this.#r, G = this.#g, B = this.#b, M = this.#mask, F = this.#fg, K = this.#bg;
     const { tolerance, step } = QUALITY[Math.max(0, Math.min(QUALITY.length - 1, quality))];
     const keep = 3 * tolerance * tolerance, flat = 40 + keep;
@@ -238,42 +218,15 @@ export class PixelSurface {
     return changed;
   }
 
-  #classic(screen, at) {
-    const table = classicTable(), R = this.#r, G = this.#g, B = this.#b;
-    const look = (r, g, b) => table[Math.min(15, Math.round(r / 17)) << 8 | Math.min(15, Math.round(g / 17)) << 4 | Math.min(15, Math.round(b / 17))];
-    // CP437 has no quadrant glyphs, but has both horizontal and vertical
-    // splits. Score both against a shaded cell with the same VGA limits.
-    for (let n = 0; n < this.#n; n++) {
-      const p = 4 * n, x = at.x + n % at.w, y = at.y + Math.floor(n / at.w);
-      const r = (R[p] + R[p+1] + R[p+2] + R[p+3]) / 4;
-      const g = (G[p] + G[p+1] + G[p+2] + G[p+3]) / 4;
-      const b = (B[p] + B[p+1] + B[p+2] + B[p+3]) / 4;
-      const { mix } = look(r, g, b);
-      let { ch, fg, bg } = mix, saving = 0;
-      for (const side of [1, 2]) {
-        const r0 = (R[p] + R[p+side]) / 2, g0 = (G[p] + G[p+side]) / 2, b0 = (B[p] + B[p+side]) / 2;
-        const r1 = 2*r-r0, g1 = 2*g-g0, b1 = 2*b-b0;
-        if (3*(r1-r0)**2 + 5*(g1-g0)**2 + 2*(b1-b0)**2 <= 9000) continue;
-        const a = look(r0, g0, b0), c = look(r1, g1, b1);
-        const front = apart(r0,g0,b0,VGA[a.any]) + apart(r1,g1,b1,VGA[c.dark]);
-        const back = apart(r0,g0,b0,VGA[a.dark]) + apart(r1,g1,b1,VGA[c.any]);
-        // Within-half variance cancels in the comparison to the same mix.
-        const gain = apart(r0,g0,b0,mix.c) + apart(r1,g1,b1,mix.c) - Math.min(front, back);
-        if (gain <= saving) continue;
-        saving = gain;
-        ch = side === 1 ? (front <= back ? '▀' : '▄') : (front <= back ? '▌' : '▐');
-        fg = front <= back ? a.any : c.any;
-        bg = front <= back ? c.dark : a.dark;
-      }
-      screen.set(x, y, ch, fg, bg);
-    }
-    return this.#n;
-  }
+
 }
 
 /** Darken cells already on the screen, to put text over a picture. */
 export function dim(screen, x, y, w, h, by = 0.35) {
-  const shade = c => isRGB(c) ? rgb((c >> 16 & 255) * by, (c >> 8 & 255) * by, (c & 255) * by) : c > 7 ? 8 : 0;
+  const shade = c => {
+    if (c >= 16 && c <= 255) c = indexedRGB(c);
+    return isRGB(c) ? rgb((c >> 16 & 255) * by, (c >> 8 & 255) * by, (c & 255) * by) : c > 7 ? 8 : 0;
+  };
   for (let j = Math.max(0, y); j < Math.min(screen.rows, y + h); j++) for (let i = Math.max(0, x); i < Math.min(screen.cols, x + w); i++) {
     const { ch, fg, bg } = screen.get(i, j);
     screen.set(i, j, ch, shade(fg), shade(bg));

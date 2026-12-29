@@ -199,7 +199,7 @@ export async function playGame(ui, { game, rom, module, storage, settings, clock
     if (frame) {
       const full = { x: 0, y: 0, w: ui.cols, h: ui.rows }, area = settings.view === 'whole' ? fit(ui.cols, ui.rows, system.shape, frame.width, system.slack) : full, crop = cropFor(system, frame, area, settings.view);
       if (area.x > 0 && !classic) s.fill(0, 0, ui.cols, ui.rows, ' ', { bg: ink.dark });
-      surface.draw(s, { ...frame, before: paints < 50 && frames[turn ^ 1]?.pixels, crop }, area, { blocks: settings.blocks, classic, quality: pace.quality, gamma });
+      surface.draw(s, { ...frame, before: paints < 50 && frames[turn ^ 1]?.pixels, crop }, area, { blocks: settings.blocks, classic, indexed: ui.capabilities?.color === 256, quality: pace.quality, gamma });
     }
     if (note && !ui.services.note && !menu && !help) s.put(1, ui.rows - 1, ` ${note} `, { fg: ink.lit, bg: ink.red });
     if (menu) panel(s, [{ text: game.title, title: true }, { text: `${system.short}  /  PAUSED`, title: true, quiet: true }, ...rows().map((r, i) => ({ ...r, on: i === menu.at }))], ink, { wide: 38, foot: 'arrows, Enter, Esc' });
