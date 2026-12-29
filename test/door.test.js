@@ -168,3 +168,31 @@ test('a missing RGB acknowledgement pauses the cartridge stream until the caller
     finally { rmSync(dir, { recursive: true, force: true }); }
   }
 });
+
+test('the IPC shelf uses the board display profile even on a truecolor cell transport', async () => {
+  const saves = mkdtempSync(join(tmpdir(), 'retro-profile-'));
+  const child = fork(at('../src/door.js'), [], { serialization: 'advanced' });
+  const send = msg => child.send({ id: 1, ...msg });
+  const colors = [256, 16, 'truecolor'];
+  try {
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(Error('no shelf repaint')), 5000);
+      child.on('message', m => {
+        if (m.t === 'ready') send({ t: 'open', cols: 80, rows: 25, saves, display: { color: colors[0], reducedMotion: true } });
+        if (m.t === 'probe') send({ t: 'heard' });
+        if (m.t !== 'frame') return;
+        const color = colors.shift(), high = Math.max(...m.fg, ...m.bg);
+        if (!(color === 16 ? high < 16 : color === 256 ? high <= 255 && high > 15 : high > 255)) {
+          clearTimeout(timeout);
+          return reject(Error('unexpected shelf color ' + high + ' at ' + color));
+        }
+        send({ t: 'shown' });
+        if (colors.length) send({ t: 'link', display: { color: colors[0] } });
+        else { clearTimeout(timeout); resolve(); }
+      });
+    });
+  } finally {
+    try { await stopDoor(child); }
+    finally { rmSync(saves, { recursive: true, force: true }); }
+  }
+});

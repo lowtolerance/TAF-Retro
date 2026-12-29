@@ -187,3 +187,26 @@ test('Kitty layout, modifiers and composed text cannot leak into game commands',
   });
   t.close();
 });
+
+test('live Kitty to Sixel to text transitions retire old images and respect explicit grants', async () => {
+  const frame = { pixels: new Uint16Array(256).fill(0xf800), width: 16, height: 16, pitch: 16 };
+  for (const graphics of ['auto', 'kitty']) {
+    const transport = new MemoryTransport({ caps: makeCaps('modern', { kittyGraphics: true }) });
+    try {
+      await play(transport, async ui => {
+        const { display } = ui.services;
+        assert.ok(display.show(frame));
+        assert.ok(take(transport).includes('\x1b_Ga=T'));
+        transport.caps = makeCaps('modern', { sixel: true, cellWidth: 8, cellHeight: 16 });
+        assert.equal(display.show(frame), graphics === 'auto');
+        const changed = take(transport);
+        assert.ok(changed.includes('\x1b_Ga=d'));
+        assert.equal(changed.includes('\x1bP'), graphics === 'auto');
+        transport.caps.graphicsDisabled = true;
+        assert.equal(display.show(frame), false);
+        assert.equal(take(transport).includes('\x1b[2J'), graphics === 'auto');
+        assert.equal(display.mode, 'text');
+      }, { graphics });
+    } finally { transport.close(); }
+  }
+});

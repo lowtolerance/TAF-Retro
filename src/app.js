@@ -1,3 +1,4 @@
+import { livePalette } from './chrome.js';
 // One independent shelf, preview and set of controls per caller.
 import { Core } from './engine.js';
 import { PixelSurface } from './pixels.js';
@@ -21,9 +22,10 @@ const order = new Intl.Collator('en', { numeric: true });
  */
 export function createRetro({ games, core, storage, destination, clock = () => performance.now() }) {
   return async function retro(ui) {
-    const { keyboard, link, colors, stats, paints = 30, blocks } = ui.services;
-    const classic = colors === 16 || ui.capabilities?.encoding === 'cp437' || ui.capabilities?.color === 16;
-    const ink = inks(classic, ui.capabilities), store = typeof storage === 'function' ? storage(ui) : storage;
+    const { keyboard, link, stats, paints = 30, blocks } = ui.services;
+    const palette = livePalette(ui, inks);
+    let style = palette();
+    const store = typeof storage === 'function' ? storage(ui) : storage;
     let record;
     try { record = decode(store.read(RECORD)); } catch {}
     if (!record || typeof record !== 'object') record = {};
@@ -40,9 +42,9 @@ export function createRetro({ games, core, storage, destination, clock = () => p
     let all = await readGames(), tab = 0, at = 0, top = 0, query = '', typing = false;
     let layout = shelfLayout(ui.cols, ui.rows), help = null, toast = '', repeat = null, launches = 0;
     let preview = null, rested = clock(), dirty = true;
-    let previews = !ui.reducedMotion && settings.previews !== false;
+    let reduced = ui.reducedMotion, previews = !reduced && settings.previews !== false;
     const enabled = () => ui.services.previews !== false && previews;
-    const previewDisplay = classic ? undefined : ui.services.previewDisplay;
+    const previewDisplay = ui.services.previewDisplay;
     const surface = new PixelSurface(), pace = new Pace(link, clock), allow = paintGate();
 
     // Keep the identity of the tab when an imported file adds a new system.
@@ -141,12 +143,13 @@ export function createRetro({ games, core, storage, destination, clock = () => p
       const fitArea = fit(area.w, area.h, system.shape, system.slack ? frame.width : 0, system.slack);
       fitArea.x += area.x; fitArea.y += area.y;
       const gamma = 0.7 + settings.light * 0.15;
-      if (help === null && previewDisplay?.show(frame, ui.cols, ui.rows, { system, gamma, area: fitArea })) return;
+      if (!style.classic && help === null && previewDisplay?.show(frame, ui.cols, ui.rows, { system, gamma, area: fitArea })) return;
       surface.draw(ui.screen, { ...frame, crop: cropFor(system, frame, fitArea) }, fitArea, {
-        blocks: settings.blocks, classic, indexed: ui.capabilities?.color === 256, quality: pace.quality, gamma,
+        blocks: settings.blocks, classic: style.classic, indexed: style.indexed, quality: pace.quality, gamma,
       });
     }
     function paint() {
+      const { ink } = style;
       previewDisplay?.clear();
       // Reuse the grid and the last hit map for animation-only updates.
       if (!dirty && viewport && help === null) {
@@ -290,6 +293,17 @@ export function createRetro({ games, core, storage, destination, clock = () => p
           all = await readGames(); tabs = categories();
           tab = Math.max(0, tabs.findIndex(t => t.name === current));
           sort();
+        }
+        const next = palette();
+        if (style !== next) {
+          style = next;
+          surface.reset();
+          invalidate();
+        }
+        if (reduced !== ui.reducedMotion) {
+          reduced = ui.reducedMotion;
+          previews = !reduced && settings.previews !== false;
+          invalidate();
         }
         run(now);
         const ceiling = Math.min(paints, 20, link?.maxFPS ?? ui.capabilities?.maxFPS ?? 60);

@@ -18,9 +18,9 @@ export function folderStorage(dir) {
 }
 
 /** What the app needs to know about the line: is it full, and has the terminal caught up? */
-export function linkFor(session, transport) {
+export function linkFor(session, transport, linkBytesPerSecond) {
   const write = transport.write, link = {
-    busy: false, bytes: 0,
+    busy: false, bytes: 0, bytesPerSecond: linkBytesPerSecond,
   };
   // Only direct byte sessions can answer terminal status requests.
   if (!transport.cells) link.probe = () => session.control(Buffer.from('\x1b[5n'));
@@ -66,11 +66,14 @@ export async function play(transport, app, services = {}) {
       confirmed: true, interrupt: () => transport.kind === 'stdio' && transport.close(),
     }) : undefined,
   });
-  const link = linkFor(session, transport);
+  const link = linkFor(session, transport, linkBytesPerSecond);
+  // Keep the legacy colors service while distinguishing a negotiated
+  // starting palette from an explicit, permanent classic-only grant.
+  if (classic && !forced) link.negotiatedColors = true;
   let display;
   try {
     if (!classic && !transport.cells)
-      display = gameDisplay(session, { ...graphicsCaps, ...caps }, graphics);
+      display = gameDisplay(session, { ...graphicsCaps, ...caps }, graphics, () => ({ ...graphicsCaps, ...transport.caps }));
     if (enhanced) {
       transport.setKeyboardReset?.(Buffer.from(KEYS_OFF + '\x1b[?1004l'));
       session.control(Buffer.from('\x1b[?1004h' + KEYS_ON));

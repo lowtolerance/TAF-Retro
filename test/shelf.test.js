@@ -164,3 +164,33 @@ test('negotiated SGR mouse is scoped to the shelf and returns the terminal to ke
   assert.equal((await done).reason, 'left');
   assert.match(bytes(), /\x1b\[\?1000l/);
 });
+
+test('idle shelf, help and paused game repaint across negotiated tiers without losing selection', async t => {
+  const app = await open(t, { previews: false });
+  const { transport, send } = app;
+  const tier = async color => {
+    transport.caps.color = color;
+    await send(null, 250);
+    return app.frame;
+  };
+  const high = frame => Math.max(...frame.fg, ...frame.bg);
+  assert.ok(high(app.frame) > 255);
+  assert.ok(high(await tier(16)) < 16);
+  const indexed = high(await tier(256));
+  assert.ok(indexed > 15 && indexed <= 255);
+  await send('f1');
+  assert.ok(high(await tier(16)) < 16);
+  assert.match(text(app.frame), /GAME LIBRARY/);
+  await send('escape');
+  await tier('truecolor');
+  await send('enter');
+  await send('escape');
+  await send('up'); // Keep "Back to the games" selected across a change in menu length.
+  const count = app.state.frames;
+  assert.ok(high(await tier(16)) < 16);
+  assert.equal(app.state.frames, count);
+  assert.match(text(app.frame), /PAUSED/);
+  await send('enter');
+  assert.equal(app.state.playing, false);
+  await send('q');
+});

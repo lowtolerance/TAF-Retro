@@ -3,10 +3,11 @@
 // the board. The messages are the ones TAF-DOOM uses, plus 'stream' for sound that never stops.
 //
 // From the board, each with the caller's id:
-//   { t: 'open', id, cols, rows, saves, destination, maxFPS?, colors?, blocks?, sound? }   colors: 16 for classic terminals
+//   { t: 'open', id, cols, rows, saves, destination, display?, maxFPS?, colors?, blocks?, sound? }   colors: 16 for classic terminals
 //   { t: 'key', id, key }                a TAF key event, from a terminal that reports presses only
 //   { t: 'press', id, name, down }       a key going down or up, where the terminal can tell
-//   { t: 'resize', id, cols, rows }
+//   { t: 'resize', id, cols, rows, display? }
+//   { t: 'link', id, maxFPS?, display? }   live palette, reduced motion and frame ceiling
 //   { t: 'shown', id }                   the last frame was taken. The next one waits for this
 //   { t: 'heard', id }                   the caller's terminal answered a probe
 //   { t: 'close', id }
@@ -35,26 +36,40 @@ const callers = new Map(), free = scan(GAMES).filter(g => g.source), ids = new S
 const games = [...free, ...process.env.RETRO_GAMES ? scan(process.env.RETRO_GAMES).filter(g => !ids.has(g.id)) : []];
 const send = message => { if (process.connected) process.send(message, () => {}); };
 
-async function open({ id, cols, rows, saves, destination, maxFPS, colors, blocks, sound, rgb565, previewPixels }) {
+const validFPS = n => Number.isInteger(n) && n >= 1 && n <= 60;
+function updateDisplay(transport, link, { display, maxFPS }) {
+  if (validFPS(maxFPS)) link.maxFPS = maxFPS;
+  if (!display) return;
+  if (validFPS(display.maxFPS))
+    link.maxFPS = validFPS(maxFPS) ? Math.min(maxFPS, display.maxFPS) : display.maxFPS;
+  if (typeof display.reducedMotion === 'boolean') transport.reducedMotion = display.reducedMotion;
+  if (display.encoding === 'cp437' || display.encoding === 'utf8') transport.caps.encoding = display.encoding;
+  if ([16, 256, 'truecolor'].includes(display.color)) transport.caps.color = display.color;
+}
+
+async function open({ id, cols, rows, saves, destination, maxFPS, display: profile, colors, blocks, sound, rgb565, previewPixels }) {
   if (callers.has(id)) return;
   const transport = new MemoryTransport({ cols, rows, cells: true }), keyboard = new Keyboard();
   // The in-process cell grid is IPC, not the physical display. Without
   // a board-supplied limit keep the original door cadence and shown ACKs.
   const link = {
-    maxFPS: Number.isInteger(maxFPS) && maxFPS >= 1 && maxFPS <= 60 ? maxFPS : 30,
+    maxFPS: 30,
     busy: false, heard: 0, since: 0, probe: () => send({ t: 'probe', id }),
     // Keep TAF's timer on wall time even when the caller's clock is
     // frozen partway through a tick. No repeated 1 ms deadline polling.
     wallClock: () => performance.now(),
     get paused() { return this.busy && this.wallClock() - this.since > PAUSE_AFTER; },
   };
+  if (colors === 256) transport.caps.color = 256;
+  updateDisplay(transport, link, { display: profile, maxFPS });
+  const eligible = () => colors !== 16 && transport.caps.color !== 16 && transport.caps.encoding !== 'cp437';
   // Couple the optional preview to its own shelf grid and shown receipt.
   // The grid remains complete for clients that cannot display this frame.
   let preview;
   const previewDisplay = {
     clear() { preview = undefined; },
     show({ pixels, width, height, pitch = width }, cols, rows, { area, system }) {
-      if (!enabled || pixels.length > 524288) return false;
+      if (!enabled || !eligible() || pixels.length > 524288) return false;
       const trim = system.trim ?? 0;
       if (height <= 2 * trim) return false;
       preview = { area, width, height: height - 2 * trim, pitch,
@@ -79,11 +94,11 @@ async function open({ id, cols, rows, saves, destination, maxFPS, colors, blocks
   };
   callers.set(id, { transport, keyboard, link });
   // Only opted-in hosts receive pixels. Terminal escape sequences never cross IPC.
-  const granted = rgb565 === true && colors !== 16;
+  const granted = rgb565 === true && eligible();
   let enabled = granted, active = false;
   const display = {
     show({ pixels, width, height, pitch }) {
-      if (!enabled || pixels.length > 524288) { this.clear(); return false; }
+      if (!enabled || !eligible() || pixels.length > 524288) { this.clear(); return false; }
       active = link.busy = true;
       link.since = performance.now();
       send({ t: 'rgb565', id, cols: transport.cols, rows: transport.rows,
@@ -119,9 +134,11 @@ process.on('message', message => {
       !/[\x00-\x1f\x7f-\x9f\ud800-\udfff]/u.test(text) ? {text} : undefined;
     keyboard.event(message.name, message.down, false, false, key);
   }
-  else if (message.t === 'resize') transport.resize(message.cols, message.rows);
+  else if (message.t === 'resize' || message.t === 'link') {
+    updateDisplay(transport, link, message);
+    if (message.t === 'resize') transport.resize(message.cols, message.rows);
+  }
   else if (message.t === 'textOnly' || message.t === 'rgb565') caller.setPixels(message.t === 'rgb565');
-  else if (message.t === 'link' && Number.isInteger(message.maxFPS) && message.maxFPS >= 1 && message.maxFPS <= 60) link.maxFPS = message.maxFPS;
   else if (message.t === 'shown') link.busy = false;
   else if (message.t === 'heard') link.heard++;
   else if (message.t === 'close') transport.close();

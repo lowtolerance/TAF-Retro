@@ -1,3 +1,4 @@
+import { livePalette } from './chrome.js';
 // Playing one game: time, buttons, saves, and the menu over the picture.
 import { runView } from '@lowtolerance/taf/ui/view';
 import { frameStepper, paintGate } from './timing.js';
@@ -37,8 +38,9 @@ export const names = game => ({ battery: `${game.id}.srm`, last: `${game.id}.las
  * Returns { reason: 'back' | 'left', seconds }.
  */
 export async function playGame(ui, { game, rom, module, storage, settings, clock = () => performance.now(), pace }) {
-  const { keyboard, sound = retroSound(ui.services.audio), link, colors, stats, paints = 30 } = ui.services;
-  const classic = colors === 16 || ui.capabilities?.encoding === 'cp437' || ui.capabilities?.color === 16, ink = inks(classic, ui.capabilities);
+  const { keyboard, sound = retroSound(ui.services.audio), link, stats, paints = 30 } = ui.services;
+  const palette = livePalette(ui, inks);
+  let style = palette();
   const system = SYSTEMS[game.system], KEYS = keysFor(system), plain = game.system === 'gb', files = names(game);
   const shades = () => plain ? SHADES[settings.shades % SHADES.length].options : {};
   const core = new Core({ module, rom, name: nameFor(game), options: { ...system.options, ...shades(), ...game.options } });
@@ -99,7 +101,7 @@ export async function playGame(ui, { game, rom, module, storage, settings, clock
     { id: 'view', text: 'View', value: settings.view === 'whole' ? 'whole picture' : `closer, ${settings.view}`, turn: by => { settings.view = choose(VIEWS, settings.view, by); surface.reset(); } },
     ...plain ? [{ id: 'shades', text: 'Shades', value: SHADES[settings.shades].name, turn: by => { settings.shades = (settings.shades + by + SHADES.length) % SHADES.length; for (const [k, v] of Object.entries(shades())) core.option(k, v); step(0); step(0); } }] : [],
     { id: 'light', text: 'Brightness', value: `${settings.light}`, turn: by => { settings.light = Math.max(1, Math.min(5, settings.light + by)); } },
-    ...classic ? [] : [{ id: 'blocks', text: 'Block size', value: settings.blocks, turn: by => { settings.blocks = choose(BLOCKS, settings.blocks, by); } }],
+    ...style.classic ? [] : [{ id: 'blocks', text: 'Block size', value: settings.blocks, turn: by => { settings.blocks = choose(BLOCKS, settings.blocks, by); } }],
     ...keyboard?.real ? [] : [{ id: 'taps', text: 'Direction keys', value: settings.latch ? 'stay down' : 'tap', turn: () => { settings.latch = !settings.latch; latched = 0; } }],
     ...sound ? [{ id: 'mute', text: 'Sound', value: settings.mute ? 'off' : 'on', turn: () => { settings.mute = !settings.mute; } }] : [],
     { id: 'keys', text: 'Keys' }, { id: 'reset', text: 'Start over' }, { id: 'back', text: 'Back to the games' },
@@ -128,7 +130,7 @@ export async function playGame(ui, { game, rom, module, storage, settings, clock
       return;
     }
     if (name === 'f1' || name === '?') { letGo(); scroll = 0; help = true; return; }
-    if (ctrl && name === 'b') { if (!classic) { settings.blocks = choose(BLOCKS, settings.blocks, 1); say(`Block size: ${settings.blocks}`); } return; }
+    if (ctrl && name === 'b') { if (!style.classic) { settings.blocks = choose(BLOCKS, settings.blocks, 1); say(`Block size: ${settings.blocks}`); } return; }
     if (menu) {
       const list = rows(), row = list[menu.at = Math.min(menu.at, list.length - 1)];
       if (name === 'escape' || name === 'p') menu = null;
@@ -175,31 +177,35 @@ export async function playGame(ui, { game, rom, module, storage, settings, clock
     }
   }
 
-  const display = classic ? undefined : ui.services.display;
+  const display = ui.services.display;
+  let showingPixels = false;
   function paint() {
+    const { classic, indexed, ink } = style;
     const { screen: s } = ui, frame = frames[turn] ?? core.frame;
     s.clear({ bg: ink.dark });
     if (toast && clock() > toast.until) toast = null;
     const note = rewinding ? 'Rewinding' : toast?.text ?? (speed > 1 ? `${speed}x` : '');
     const gamma = 0.7 + settings.light * 0.15;
     ui.services.note?.(menu || help ? '' : note);
-    if (display && display.enabled !== false) {
+    if (display) {
       // The browser draws notes outside its canvas. A terminal with no
       // separate overlay switches to cells until the notice has expired.
-      if (frame && !menu && !help && (!note || ui.services.note) && settings.view === 'whole') {
+      if (!classic && display.enabled !== false && frame && !menu && !help && (!note || ui.services.note) && settings.view === 'whole') {
         s.hideCursor();
         if (display.show(frame, ui.cols, ui.rows, { system, brightness: settings.light, gamma })) {
+          showingPixels = true;
           pace.sent();
           return;
         }
       }
       display.clear();
-      surface.reset();
+      if (showingPixels) surface.reset();
+      showingPixels = false;
     }
     if (frame) {
       const full = { x: 0, y: 0, w: ui.cols, h: ui.rows }, area = settings.view === 'whole' ? fit(ui.cols, ui.rows, system.shape, frame.width, system.slack) : full, crop = cropFor(system, frame, area, settings.view);
       if (area.x > 0 && !classic) s.fill(0, 0, ui.cols, ui.rows, ' ', { bg: ink.dark });
-      surface.draw(s, { ...frame, before: paints < 50 && frames[turn ^ 1]?.pixels, crop }, area, { blocks: settings.blocks, classic, indexed: ui.capabilities?.color === 256, quality: pace.quality, gamma });
+      surface.draw(s, { ...frame, before: paints < 50 && frames[turn ^ 1]?.pixels, crop }, area, { blocks: settings.blocks, classic, indexed, quality: pace.quality, gamma });
     }
     if (note && !ui.services.note && !menu && !help) s.put(1, ui.rows - 1, ` ${note} `, { fg: ink.lit, bg: ink.red });
     if (menu) panel(s, [{ text: game.title, title: true }, { text: `${system.short}  /  PAUSED`, title: true, quiet: true }, ...rows().map((r, i) => ({ ...r, on: i === menu.at }))], ink, { wide: 38, foot: 'arrows, Enter, Esc' });
@@ -260,10 +266,20 @@ export async function playGame(ui, { game, rom, module, storage, settings, clock
     get screen() { return ui.screen; }, get inputPending() { return ui.inputPending; },
     key: (ms, cancel) => ui.key(ms, cancel),
     flush() {
+      const next = palette();
+      if (next !== style) {
+        // The classic menu omits block size. Preserve the selected command
+        // by identity so a tier change cannot turn a keypress into "reset".
+        const selected = menu && rows()[menu.at]?.id;
+        style = next;
+        if (menu) menu.at = Math.max(0, rows().findIndex(row => row.id === selected));
+        surface.reset();
+        dirty = true;
+      }
       const paintFPS = Math.min(paints, link?.maxFPS ?? ui.capabilities?.maxFPS ?? 60);
       if (dirty && allow(clock(), paintFPS, pace)) { paint(); dirty = false; }
       stats?.({ playing: true, system, menu: !!menu || help, painted: pace.painted, skipped: pace.skipped,
-        quality: pace.quality, frames: core.frames, buttons: buttons(), toast: toast?.text,
+        quality: pace.quality, latency: pace.latency, frames: core.frames, buttons: buttons(), toast: toast?.text,
         tick: simulation.tick, dropped: simulation.dropped, paintFPS });
     },
   };
