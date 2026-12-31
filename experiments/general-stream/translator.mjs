@@ -6,11 +6,11 @@ export class Translator {
   stats = { frames: 0, patched: 0, split: 0, pixels: 0, worst: 0 };
   /** link: bytes a frame the connection can carry. */
   constructor({ Engine, Encoder, quantize, setup, link = 60 }) {
-    this.setup = setup; this.view = new Engine(setup); this.encoder = new Encoder({ depth: setup.depth }); this.quantize = quantize; this.link = link;
+    this.setup = setup; this.view = new Engine(setup); this.view.raw = true; this.encoder = new Encoder({ depth: setup.depth }); this.quantize = quantize; this.link = link;
   }
 
   /** segments: pieces of the frame between memory changes. want: the emulator's picture, as color numbers. */
-  frame(segments, want, sound, extras = []) {
+  frame(segments, want, sound, extras = [], notes) {
     const { view } = this, [w, h] = this.setup.size, uploads = [], before = this.#copy(), last = segments.at(-1).mem, cut = list => this.quantize(list, 1, w, h);
     // First the simple way: every change made before the picture starts.
     let ops = this.ops(segments.map(x => ({ ...x, mem: last }))), groups = [[...extras, ...this.#sync(segments.at(-1), ops, uploads)]], list = cut(ops.map(o => o.op));
@@ -39,7 +39,7 @@ export class Translator {
     const s = this.stats;
     s.frames++; s.pixels += bad.count; s.worst = Math.max(s.worst, bad.count);
     if (bad.count) s.patched++;
-    let packet = { groups, list, patches: bad.runs, sound };
+    let packet = { groups, list, patches: bad.runs, sound, notes };
     const size = this.encoder.frame(packet, false).length;
     if (size < this.link) {
       const extra = this.#early(last, (this.link - size) * 1.2);
@@ -50,15 +50,15 @@ export class Translator {
   }
 
   #slot(mem, n, uploads) {
-    const raw = this.tile(mem, n), key = Buffer.from(raw.buffer, raw.byteOffset, raw.length).toString('latin1');
+    const raw = this.tile(mem, n), key = (this.depth?.(n) ?? '') + Buffer.from(raw.buffer, raw.byteOffset, raw.length).toString('latin1');
     let at = this.known.get(key);
     if (at !== undefined) return at;
     if (this.slots < 8192) at = this.slots++;
     else { const live = new Set(this.view.bank); for (const [k, v] of this.known) if (!live.has(v)) { this.known.delete(k); at = v; break; } }
     this.known.set(key, at);
-    const px = this.pixels(raw), e = { k: 'tiles', at, data: [px] }, p = uploads.at(-1);
+    const depth = this.depth?.(n), px = this.pixels(raw, n), e = { k: 'tiles', at, data: [px], depth }, p = uploads.at(-1);
     this.view.edit(e);
-    if (p && p.at + p.data.length === at) p.data.push(px); else uploads.push(e);
+    if (p && p.depth === depth && p.at + p.data.length === at) p.data.push(px); else uploads.push(e);
     return at;
   }
 
@@ -66,6 +66,7 @@ export class Translator {
   #sync(segment, ops, uploads) {
     const { view } = this, { mem } = segment, [w] = this.setup.size, [pw, ph] = this.setup.page, cells = new Set(), tiles = new Set(), out = [];
     let sprites;
+    const sets = new Set();
     for (const { op } of ops) if (op[0] === 'tiles') {
       const [, bank, , y0, y1, x, y, clip, pages] = op;
       for (let r = y >> 3, e = (y + y1 - y0 - 1) >> 3; r <= e; r++) for (let c = (x + clip) >> 3; c <= (x + w - 1) >> 3; c++) {
@@ -74,13 +75,16 @@ export class Translator {
         tiles.add(bank + this.cell(mem, page, col % pw, row % ph)[0]);
       }
     } else if (op[0] === 'sprites') sprites = op;
+    else if (op[0] === 'plane') this.#seen(op, mem, cells, tiles);
+    else if (op[0] === 'turn') this.#turned(op, mem, cells, tiles);
+    else if (op[0] === 'objects') { sprites = op; sets.add(op[1]); }
     const moved = [];
     if (sprites) {
-      const [, bank, , , , tall] = sprites;
+      const sized = sprites[0] === 'objects', bank = sprites[1], tall = sprites[5];
       this.objects(mem, tall).forEach((now, i) => {
         const old = view.sprites[i];
         // Sprites that cannot be seen are parked below the screen and otherwise left alone.
-        if (now) for (let j = 0; j < tall; j++) tiles.add(bank + now[2] + j); else now = [old[0], old[1] < this.setup.size[1] ? this.setup.size[1] : old[1], old[2], old[3]];
+        if (now && sized) { for (const t of this.parts(now)) for (const s of sets) tiles.add(s + t); } else if (now) for (let j = 0; j < tall; j++) tiles.add(bank + now[2] + j); else now = [old[0], old[1] < this.setup.size[1] ? this.setup.size[1] : old[1], ...old.slice(2)];
         const d = now.map((v, j) => v - old[j]);
         if (d.some(Boolean)) moved.push([i, d]);
       });
@@ -88,9 +92,42 @@ export class Translator {
     const banks = [];
     for (const n of [...tiles].sort((a, b) => a - b)) this.#bank(banks, n, this.#slot(mem, n, uploads));
     out.push(...uploads.splice(0), ...banks, ...this.#cells(mem, cells));
+    for (const [at, want] of this.lines?.(segment) ?? []) {
+      let last = 0, moved = false;
+      const data = Array.from(want, (v, l) => { const d = v - view.tables[at][l], more = d - last; last = d; if (d) moved = true; return more; });
+      if (moved) out.push({ k: 'table', at, data });
+    }
     if (ops.some(o => o.op[0] !== 'fill')) out.push(...runs(this.palette(segment), view.palette).map(([at, data]) => ({ k: 'palette', at, data })));
     if (moved.length) out.push({ k: 'sprites', data: moved });
     return out;
+  }
+  // Map squares a layer shows, following its per-line scroll.
+  #seen([, bank, , , y0, y1, x, y, first, cols, rows, , , , , xs, ys], mem, cells, tiles) {
+    const [w] = this.setup.size, [pw, ph] = this.setup.page, W = pw * cols, H = ph * rows, T = mem.tables, reach = new Map();
+    for (let l = y0; l < y1; l++) {
+      const row = mod((y + l - y0 + (ys ? T[ys - 1][l] : 0)) >> 3, H), a = (x + (xs ? T[xs - 1][l] : 0)) >> 3, b = (x + (xs ? T[xs - 1][l] : 0) + w - 1) >> 3, had = reach.get(row);
+      if (!had) reach.set(row, [[a, b]]); else if (had.at(-1)[0] !== a || had.at(-1)[1] !== b) had.push([a, b]);
+    }
+    for (const [row, spans] of reach) for (const [a, b] of spans) for (let c = a; c <= b; c++) {
+      const col = mod(c, W), page = first + ((row / ph) | 0) * cols + ((col / pw) | 0), at = (page * ph + (row % ph)) * pw + (col % pw);
+      if (cells.has(at)) continue;
+      cells.add(at); tiles.add(bank + this.cell(mem, page, col % pw, row % ph)[0]);
+    }
+  }
+  #turned([, bank, y0, y1, x, y, dx, dy, ex, ey, first, , edge, , warp], mem, cells, tiles) {
+    const [w] = this.setup.size, [pw, ph] = this.setup.page, T = mem.tables;
+    if (edge === 2) tiles.add(bank);
+    for (let l = y0; l < y1; l++) {
+      let X = x + ((ex * (l + 1)) & ~63), Y = y + ((ey * (l + 1)) & ~63), a = dx, c = dy;
+      if (warp) [X, Y, a, c] = [T[warp - 1][l], T[warp][l], T[warp + 1][l], T[warp + 2][l]];
+      for (let i = 0; i < w; i++) {
+        const u = (X + a * i) >> 8, v = (Y + c * i) >> 8;
+        if (edge && (u < 0 || v < 0 || u > 1023 || v > 1023)) continue;
+        const cx = (u & 1023) >> 3, cy = (v & 1023) >> 3, page = first + ((cy / ph) | 0) * 4 + ((cx / pw) | 0), at = (page * ph + (cy % ph)) * pw + (cx % pw);
+        if (cells.has(at)) continue;
+        cells.add(at); tiles.add(bank + this.cell(mem, page, cx % pw, cy % ph)[0]);
+      }
+    }
   }
   #bank(banks, n, at) {
     const p = banks.at(-1);
@@ -111,11 +148,12 @@ export class Translator {
 
   // Use spare room for things the picture does not need yet.
   #early(mem, room) {
-    const { page: [pw, ph], pages, banks: count } = this.setup, out = this.#cells(mem, Array.from({ length: pw * ph * pages }, (_, i) => i), room | 0), uploads = [], banks = [];
+    const { page: [pw, ph], pages, banks: count } = this.setup, out = this.#cells(mem, this.spare ? this.spare(mem) : Array.from({ length: pw * ph * pages }, (_, i) => i), room | 0), uploads = [], banks = [];
     room -= out.reduce((n, e) => n + 5 + e.data.length, 0);
-    for (let n = 0; n < count && room > 8; n++) {
+    for (const n of this.spareTiles ? this.spareTiles(mem) : Array.from({ length: count }, (_, i) => i)) {
+      if (room <= 8) break;
       const had = this.slots, at = this.#slot(mem, n, uploads);
-      if (this.slots !== had) room -= 14;
+      if (this.slots !== had) room -= (this.depth?.(n) ?? 2) * 7;
       if (this.#bank(banks, n, at)) room -= 4;
     }
     return [...uploads, ...banks, ...out];
@@ -131,10 +169,11 @@ export class Translator {
     }
     return { count, runs: found };
   }
-  #copy() { const v = this.view; return [v.cells.slice(), v.attrs.slice(), v.bank.slice(), v.palette.slice(), v.sprites.map(s => [...s])]; }
-  #restore([a, b, c, d, e]) { const v = this.view; v.cells.set(a); v.attrs.set(b); v.bank.set(c); v.palette.set(d); v.sprites = e.map(s => [...s]); }
+  #copy() { const v = this.view; return [v.cells.slice(), v.attrs.slice(), v.bank.slice(), v.palette.slice(), v.sprites.map(s => [...s]), v.tables.map(t => t.slice())]; }
+  #restore([a, b, c, d, e, f]) { const v = this.view; v.cells.set(a); v.attrs.set(b); v.bank.set(c); v.palette.set(d); v.sprites = e.map(s => [...s]); f.forEach((t, i) => v.tables[i].set(t)); }
 }
 
+const mod = (a, b) => ((a % b) + b) % b;
 /** Collects changes to each voice's step, volume and shape, and sends only the ones that differ. */
 export class Voices {
   constructor(first, tick) { this.was = first; this.tick = tick; this.events = []; }

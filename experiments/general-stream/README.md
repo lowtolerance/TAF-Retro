@@ -1,68 +1,75 @@
 # Consoles on one general engine
 
-An experiment, December 2026. The game and its emulator run on the server. The client holds a small 2D and sound engine that knows nothing about consoles, the draft in TAF's `experimental/render-by-instruction` branch. A translator on the server turns each frame into the engine's terms, checks the result against the emulator's picture, and patches any pixel that is wrong.
+An experiment, December 2026. The game and its emulator run on the server. The client holds a 2D and sound engine that knows nothing about consoles, the draft in TAF's `experimental/render-by-instruction` branch. A translator on the server turns each frame into the engine's terms, checks the result against the emulator's picture, and patches any pixel that is wrong.
 
-Nothing in TAF-Retro uses this yet.
+NES, Game Boy, Game Boy Color, Genesis and SNES work. Nothing in TAF-Retro uses this yet.
 
 ## Try it
 
-    experiments/general-stream/build-gb.sh   # Game Boy and Game Boy Color
     experiments/nes-stream/build.sh          # NES
-    npm run get-games
-    node experiments/general-stream/check.mjs path/to/TAF/packages/taf-scene-draft games/libbet.gb 4500
+    experiments/general-stream/build-gb.sh   # Game Boy and Game Boy Color
+    experiments/general-stream/build-md.sh   # Genesis
+    experiments/general-stream/build-snes.sh # SNES
+    node experiments/general-stream/check.mjs path/to/TAF/packages/taf-scene-draft some-game.gb 3000
 
 The check presses random buttons and fails on any wrong pixel.
 
 ## Results
 
-Picture and sound, binary packets, 4,500 frames of random play. The last column simulates 48,000 bits a second, a typical 56k connection, dialed directly.
+Picture and sound, binary packets, at about 60 frames a second. The wait column simulates 48,000 bits a second, a typical 56k connection, dialed directly.
 
-| Game | Bytes a frame | Frames waiting over 50 ms |
-| --- | ---: | ---: |
-| 2048 | 8.8 | 0.8% |
-| GB-Wordyl (color) | 7.0 | 0.5% |
-| Adjustris | 6.5 | 1.0% |
-| Geometrix (color) | 9.3 | 0.5% |
-| Libbet and the Magic Floor (color) | 7.1 | 1.7% |
-| Rex Run | 9.6 | 0.3% |
-| Shock Lobster | 15.3 | 0.8% |
-| Tobu Tobu Girl Deluxe (color) | 30.5 | 15.3% |
-| uCity (color) | 10.2 | 2.1% |
-| Squirrel Domino (NES) | 11.4 | 0.6% |
-| Concentration Room (NES) | 8.1 | 0.7% |
-| Thwaite (NES) | 35.4 | 4.9% |
-| Nova the Squirrel (NES) | 18.6 | 3.4% |
+| Game | Frames | Bytes a frame | Frames waiting over 50 ms |
+| --- | ---: | ---: | ---: |
+| Nine Game Boy games | 27,000 | 7.1 to 33.1 | 0.4 to 18.6% |
+| Concentration Room (NES) | 4,500 | 8.1 | 0.7% |
+| Thwaite (NES) | 4,500 | 35.4 | 4.9% |
+| Dragon's Castle (Genesis) | 4,500 | 28.0 | 4.2% |
+| Miniplanets (Genesis) | 4,500 | 37.5 | 10.6% |
+| 39 SNES test programs | 23,400 | 4.3 to 178 | 0 to 99.5% |
 
-Every pixel matched in all 58,500 frames. The longest wait was half a second, when a whole new screen arrived. uCity was seen in its menus and map setup, not confirmed in city play.
+- Every pixel matched in all 68,400 frames. The 16-bit consoles never needed a patch.
+- With a script that pauses less, the Genesis games averaged 46 and 52 bytes.
+- **No complete SNES game has been tried.** The 39 programs, from Peter Lemon's public collection, cover rotation, scaling, windows, mosaic, blending, per-line effects and music. They are small demonstrations, not games.
+- The high SNES numbers are full-screen pictures of 40 to 55 KB, which take 7 to 9 seconds on a modem. The moving ones run at 4 to 52 bytes a frame, loading included.
 
-## Did a new console need a new client?
+## Sound
 
-Yes, once. With the engine unchanged, all nine Game Boy games came out exact, but color games leaned on pixel patches in most frames and wave sound was missing. Four general features fixed that:
+Measured in frequency bands against the emulator.
 
-- a tile layer can cover part of a line
-- color 0 can belong to each palette
-- waveforms can be replaced while running
-- stereo
+| Console | Typical difference | Not covered |
+| --- | --- | --- |
+| SNES | 0.1 to 0.4 dB, noise 1.7 dB | One voice bending another's pitch |
+| Genesis | 1.5 to 1.9 dB | Looping FM envelopes and tremolo |
+| Game Boy | under 1 dB for most games, 1.8 dB at worst | Power-on clicks |
+| NES | under 1 dB | Samples and expansion chips |
 
-None of them mention the Game Boy. NES results stayed the same. The next console may find another gap, but each one should be smaller.
+Recordings are sent once and trickle in with spare room, so an SNES sound can be silent the first time it is needed. Genesis games stream recordings one value at a time. The server learns each one on first hearing, which stays silent, and afterwards only says which one to play. In Miniplanets that covers 98.6% of the streamed sound.
+
+## What the 16-bit consoles added to the engine
+
+See-through layers in any order, sprites of any size, tables that change scroll, windows and color on every line, turned and scaled maps, blending of two pictures, packed recordings, echo, and four-operator FM. None of it names a console.
+
+## Not covered
+
+- SNES 512-pixel and interlaced modes, and scroll that differs by column.
+- Genesis shadow and highlight, scroll that differs by column, interlace. The window layer is written but no test game uses it.
+- Cartridge chips such as Super FX.
+- Save states, joining midway, a live connection and input delay.
+- The WebAssembly cores. They need the same taps.
 
 ## Files
 
 | File | What it does |
 | --- | --- |
-| `translator.mjs` | The part every tile-based console shares |
-| `gb.mjs`, `nes.mjs` | The console parts, under 100 lines each |
-| `gb-tap.cpp`, `gambatte-tap.patch`, `gb-log.mjs` | Log what the Game Boy hardware is about to use |
+| `translator.mjs`, `pack.mjs` | The picture and sound parts every console shares |
+| `nes.mjs`, `gb.mjs`, `md.mjs`, `snes.mjs` | One console each |
+| `*-tap.*`, `*-log.mjs`, `build-*.sh` | Log what the real hardware is about to use |
 | `check.mjs` | Play, rebuild, compare |
 
-## Not covered
+## Choosing test games
 
-- Sound matches in pitch and loudness, not sample for sample. The click when a Game Boy channel powers on or off is left out.
-- Super Game Boy borders, link cable, tilt and rumble cartridges.
-- NES samples and expansion chips, as in `../nes-stream`.
-- A live connection. Input delay has not been measured.
-- The WebAssembly cores. They need the same taps.
+Read a game's own README first, not only its license. Some authors ask that their work not be used in AI-assisted projects or as a demo. Two games were removed from this experiment for that reason.
 
 ## License
 
-GPL-2.0-or-later, except `gambatte-tap.patch`, which changes Gambatte and is GPL-2.0-only like it. All of this stays on the server. The engine in TAF contains no emulator code.
+GPL-2.0-or-later, with two exceptions that follow the emulators they change: `gambatte-tap.patch` is GPL-2.0-only, and `clownmdemu-tap.patch`, `md-tap.c` and `md-tap.h` are AGPL-3.0-or-later. `lakesnes-tap.patch` is MIT. All of this stays on the server. The engine in TAF contains no emulator code.

@@ -7,24 +7,20 @@ Nothing in TAF-Retro uses this yet.
 ## Try it
 
     experiments/nes-stream/build.sh
-    node experiments/nes-stream/check.mjs games/squirrel_domino.nes 3000
+    node experiments/nes-stream/check.mjs games/thwaite.nes 3000
 
-`build.sh` needs git, make and a C compiler. `check.mjs` presses random buttons, sends each frame as one packet, rebuilds it from the packet alone and compares every pixel and sound sample with the emulator. It fails on any difference. `npm run get-games` fetches the other free games. `nova-level1.txt` plays the first level of Nova the Squirrel.
+`build.sh` needs git, make and a C compiler. `check.mjs` presses random buttons, sends each frame as one packet, rebuilds it from the packet alone and compares every pixel and sound sample with the emulator. It fails on any difference. `npm run get-games` fetches the other free games.
 
 ## Results
 
-Nova the Squirrel, 900 frames of running through the first level at 60 frames a second. Average per frame as sent to a terminal, base64 included:
+Average bytes a frame before base64, picture and sound, 3,000 frames of random play:
 
-| Method | Size |
+| Game | Bytes |
 | --- | ---: |
-| TAF to Kitty, whole pictures | 6.89 KB |
-| TAF to Kitty, changes only (`experimental/kitty-frames`) | 2.58 KB |
-| SyncTERM image commands, best effort, every fifth frame sampled | 2.39 KB |
-| IDX2 draft | 0.55 KB |
-| This, picture only | 66 bytes |
-| This, picture and sound | 81 bytes, about 4.8 KB a second |
+| Concentration Room | 14.6 |
+| Thwaite | 41.8 |
 
-The first four are pictures only. All four free NES games match exactly in both picture and sound.
+Both match exactly in picture and sound.
 
 ## The general version
 

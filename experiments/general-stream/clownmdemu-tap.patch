@@ -1,0 +1,60 @@
+diff --git a/source/fm.c b/source/fm.c
+index 7ea7c03..079023b 100644
+--- a/source/fm.c
++++ b/source/fm.c
+@@ -108,6 +108,7 @@ The 9th DAC sample bit.
+ */
+ 
+ #include "fm.h"
++#include "md-tap.h"
+ 
+ #include <math.h>
+ 
+@@ -500,6 +501,7 @@ void FM_OutputSamples(FM* const fm, cc_s16l* const sample_buffer, const cc_u32f
+ 	for (sample_buffer_pointer = sample_buffer; sample_buffer_pointer != sample_buffer_end; sample_buffer_pointer += 2)
+ 	{
+ 		cc_u8f channel_index, timer_index;
++		mdtap_fm(fm);
+ 
+ 		if (FM_LFO_Advance(&state->lfo))
+ 		{
+diff --git a/source/psg.c b/source/psg.c
+index 32be387..04a218b 100644
+--- a/source/psg.c
++++ b/source/psg.c
+@@ -6,6 +6,7 @@ https://www.smspower.org/Development/SN76489
+ */
+ 
+ #include "psg.h"
++#include "md-tap.h"
+ 
+ #include <math.h>
+ 
+@@ -152,6 +153,7 @@ void PSG_Update(PSG* const psg, cc_s16l* const sample_buffer, const size_t total
+ 	size_t i;
+ 	size_t j;
+ 	cc_s16l *sample_buffer_pointer;
++	{ size_t n; for (n = 0; n < total_frames; ++n) mdtap_psg(psg); }
+ 
+ 	/* Do the tone channels. */
+ 	for (i = 0; i < CC_COUNT_OF(psg->state.tones); ++i)
+diff --git a/source/vdp.c b/source/vdp.c
+index 363d91d..c23ef43 100644
+--- a/source/vdp.c
++++ b/source/vdp.c
+@@ -8,6 +8,7 @@
+    https://gendev.spritesmind.net/forum/viewtopic.php?t=2604 */
+ 
+ #include "vdp.h"
++#include "md-tap.h"
+ 
+ #include <assert.h>
+ #include <stddef.h>
+@@ -895,6 +896,7 @@ void VDP_EndScanline(VDP* const vdp, const cc_u16f scanline, const VDP_ScanlineR
+ 
+ 	/* Draw Plane A (and sprites). */
+ 	RenderForegroundAndSpritePlanes(vdp, scanline, plane_metapixels, sprite_metapixels, cc_false, scanline_rendered_callback, scanline_rendered_callback_user_data);
++	mdtap_line(vdp, scanline, plane_metapixels, VDP_GetExtendedScreenWidthInTiles(vdp) * 8);
+ }
+ 
+ cc_u16f VDP_ReadData(VDP* const vdp)
