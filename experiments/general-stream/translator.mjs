@@ -107,10 +107,10 @@ export class Translator {
     return out;
   }
   // Map squares a layer shows, following its per-line scroll.
-  #seen([, bank, , , y0, y1, x, y, first, cols, rows, , , , , xs, ys], mem, cells, tiles) {
+  #seen([, bank, , , y0, y1, x, y, first, cols, rows, , , , mosaic, xs, ys], mem, cells, tiles) {
     const [w] = this.setup.size, [pw, ph] = this.setup.page, W = pw * cols, H = ph * rows, T = mem.tables, reach = new Map();
     for (let l = y0; l < y1; l++) {
-      const row = mod((y + l - y0 + (ys ? T[ys - 1][l] : 0)) >> 3, H), a = (x + (xs ? T[xs - 1][l] : 0)) >> 3, b = (x + (xs ? T[xs - 1][l] : 0) + w - 1) >> 3, had = reach.get(row);
+      const row = mod((y + l - (mosaic > 1 ? l % mosaic : 0) - y0 + (ys ? T[ys - 1][l] : 0)) >> 3, H), a = (x + (xs ? T[xs - 1][l] : 0)) >> 3, b = (x + (xs ? T[xs - 1][l] : 0) + w - 1) >> 3, had = reach.get(row);
       if (!had) reach.set(row, [[a, b]]); else if (had.at(-1)[0] !== a || had.at(-1)[1] !== b) had.push([a, b]);
     }
     for (const [row, spans] of reach) for (const [a, b] of spans) for (let c = a; c <= b; c++) {

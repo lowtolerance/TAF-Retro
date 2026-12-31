@@ -42,7 +42,7 @@ void snestap_line(Ppu *p, int line) {
   R(p->fixedColorR | p->fixedColorG << 5 | p->fixedColorB << 10);
   R(p->objSize); R(p->objTileAdr1); R(p->objTileAdr2); R(p->objPriority ? p->oamAdr & 0xfe : 0); R(p->pseudoHires | p->interlace << 1 | p->objInterlace << 2 | p->directColor << 3);
   for (int i = 0; i < 8; i++) R(p->m7matrix[i]);
-  R(p->m7largeField | p->m7charFill << 1 | p->m7xFlip << 2 | p->m7yFlip << 3 | p->m7extBg << 4); R(p->m7startX & 0xffff); R(p->m7startX >> 16); R(p->m7startY & 0xffff); R(p->m7startY >> 16);
+  R(p->m7largeField | p->m7charFill << 1 | p->m7xFlip << 2 | p->m7yFlip << 3 | p->m7extBg << 4); R(p->m7startX & 0xffff); R(p->m7startX >> 16); R(p->m7startY & 0xffff); R(p->m7startY >> 16); R(p->mosaicStartLine);
   b(pic, 'L'); fwrite(r, 2, 80, pic);
   if (memcmp(row, shown[line], sizeof row)) { memcpy(shown[line], row, sizeof row); b(pic, 'P'); b(pic, line - 1); fwrite(row, 2, 256, pic); }
 }

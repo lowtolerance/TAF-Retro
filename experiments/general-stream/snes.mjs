@@ -29,13 +29,14 @@ export class SnesTranslator extends Translator {
     let dirty = true;
     this.level = new Uint8Array(224).fill(15);
     const open = () => segments.push({ mem: { v: new Uint16Array(this.vram.slice().buffer), c: new Uint16Array(this.cg.slice().buffer), o: new Uint16Array(this.oam.slice().buffer), h: this.high.slice(), tables: Array.from({ length: TABLES }, () => new Int32Array(224)), maps: [], used: new Set() }, lines: [] });
+    // Color 0 shows only behind everything, and each band of backdrop names its own color. So a sky that changes it down the screen needs no split.
     for (const [k, b] of ev) {
-      if (k === 'M') { [this.vram, this.cg, this.oam, this.high][b[0]].set(b.subarray(4), b[1] | (b[2] << 8)); dirty = true; continue; }
+      if (k === 'M') { [this.vram, this.cg, this.oam, this.high][b[0]].set(b.subarray(4), b[1] | (b[2] << 8)); if (b[0] !== 1 || (b[1] | (b[2] << 8)) + b[3] > 2) dirty = true; continue; }
       const r = new Uint16Array(Uint8Array.from(b).buffer);
       if (r[0] > 223) continue;
       if (dirty) open();
       dirty = false; drawn.add(r[0]);
-      segments.at(-1).lines.push(decode(r));
+      segments.at(-1).lines.push({ ...decode(r), back: (this.cg[0] | (this.cg[1] << 8)) & 0x7fff });
       this.level[r[0]] = r[4];
     }
     if (!segments.length) open();
@@ -101,7 +102,7 @@ export class SnesTranslator extends Translator {
     const t = v[(L.map + (cy & 31) * 32 + (cx & 31) + (cx & 32 && L.wide ? 1024 : 0) + (cy & 32 && L.high ? (L.wide ? 2048 : 1024) : 0)) & 0x7fff], fx = (t >> 14) & 1, fy = t >> 15;
     return [((t & 1023) + (L.big ? (sx ^ fx) + (sy ^ fy) * 16 : 0)) & 1023, ((t >> 10) & 7) | (fx << 4) | (fy << 5) | (t & 0x2000 ? 64 : 0)];
   }
-  palette({ mem }) { return [...mem.c].map(c => c & 0x7fff); }
+  palette({ mem }) { return [...mem.c].map((c, i) => (i ? c & 0x7fff : 0)); }
   parts([, , tile, , size]) { const out = []; for (let r = 0; r < size >> 4; r++) for (let c = 0; c < (size & 15); c++) out.push((tile & ~255) | ((tile + (r << 4)) & 0xf0) | ((tile + c) & 15)); return out; }
   objects({ o, h, size, from }) {
     return Array.from({ length: 128 }, (_, k) => {
@@ -124,7 +125,7 @@ export class SnesTranslator extends Translator {
         const l = r.l, mode = r.mode === 1 && r.bg3 ? 8 : r.mode;
         add(lists.light, l, mem, 'light', l, l + 1, r.bright);
         if (r.off) { fill(lists.back, l, 0); continue; }
-        fill(lists.back, l, mem.c[0] & 0x7fff);
+        fill(lists.back, l, r.back);
         const order = ORDER[mode] ?? (mode === 3 || mode === 4 || mode === 5 ? ORDER[2] : []), depth = DEPTH[r.mode];
         mem.layers ??= []; mem.sheets ??= []; mem.size = r.size; mem.from = r.from;
         // The turned layer uses its own pages, so the other four can keep theirs.
@@ -140,7 +141,11 @@ export class SnesTranslator extends Translator {
             if (n === 4) { let sheet = mem.sheets.findIndex(q => q[0] === r.obj1 && q[1] === r.obj2); if (sheet < 0) sheet = Math.min(3, mem.sheets.push([r.obj1, r.obj2]) - 1); add(slots[s], l, mem, 'objects', 4352 + sheet * 512, 128, l, l + 1, 32, -34, pri, 4, m); const q = slots[s].at(-1), p = slots[s].at(-2); if (p?.mem === mem && p.op[0] === 'objects' && p.op[4] === l && p.op[9] === m && p.op[1] === q.op[1]) { p.op[4]++; slots[s].pop(); } return; }
             const g = r.bg[n];
             if (r.mode === 7) this.turned(slots[s], mem, r, l, m);
-            else this.layer(slots[s], mem, l, n, r.mode === 0 ? n * 32 : 0, 1 << depth[n], g.x, g.y + l + 1, pri + 1, m, g.flags & 8 && r.mosaic > 1 ? r.mosaic : 0);
+            else {
+              // Blocks are counted from the line where the game last set the mosaic. The engine counts from the top, so the scroll makes up the difference.
+              const mosaic = g.flags & 8 && r.mosaic > 1 ? r.mosaic : 0, shift = mosaic ? (l % mosaic) - ((l + 1 - r.start) % mosaic) : 0;
+              this.layer(slots[s], mem, l, n, r.mode === 0 ? n * 32 : 0, 1 << depth[n], g.x, g.y + l + 1 + shift, pri + 1, m, mosaic);
+            }
           });
         }
         if (r.clip) add(lists.shut, l, mem, 'shut', l, l + 1, r.clip === 3 ? 0 : mask(10, spans(r, r.win[5], r.clip === 1), l));
@@ -203,6 +208,6 @@ function decode(r) {
   o.win = [...r.subarray(i, (i += 6))]; o.w = [...r.subarray(i, (i += 4))];
   for (const k of ['clip', 'prevent', 'how', 'fixed', 'size', 'obj1', 'obj2', 'from', 'odd']) o[k] = r[i++];
   o.m = [...r.subarray(i, (i += 8))].map(s16); o.m7f = r[i++];
-  o.sx = r[i] | (r[i + 1] << 16); o.sy = r[i + 2] | (r[i + 3] << 16);
+  o.sx = r[i] | (r[i + 1] << 16); o.sy = r[i + 2] | (r[i + 3] << 16); o.start = r[i + 4];
   return o;
 }
