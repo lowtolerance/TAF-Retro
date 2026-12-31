@@ -168,7 +168,7 @@ export class SnesTranslator extends Translator {
     const mosaic = r.bg[0].flags & 8 && r.mosaic > 1 ? r.mosaic : 0, edge = r.m7f & 1 ? (r.m7f & 2 ? 2 : 1) : 0, p = list.at(-1), fx = r.m7f & 4, s = [r.sx + (fx ? r.m[0] * 255 : 0), r.sy + (fx ? r.m[2] * 255 : 0), fx ? -r.m[0] : r.m[0], fx ? -r.m[2] : r.m[2]];
     const step = [r.m[1], r.m[3]];
     if (p?.mem === mem && p.op[0] === 'turn' && p.op[3] === l && p.op[12] === edge && p.op[13] === m && p.op[15] === mosaic) { p.op[3]++; p.warp.push(s); p.steps.push(step); return; }
-    list.push({ op: ['turn', 4096, l, l + 1, 0, 0, 0, 0, 0, 0, 64, 0, edge, m, 0, mosaic], mem, warp: [s], steps: [step] });
+    list.push({ op: ['turn', 4096, l, l + 1, 0, 0, 0, 0, 0, 0, 64, 0, edge, m, 0, mosaic, 1024], mem, warp: [s], steps: [step] });
   }
 }
 // One band when a scroll or a turn is steady, a table when it changes from line to line.

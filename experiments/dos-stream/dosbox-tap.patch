@@ -1,0 +1,140 @@
+diff --git a/libretro/Makefile.common b/libretro/Makefile.common
+index 155e59f..fc2959a 100644
+--- a/libretro/Makefile.common
++++ b/libretro/Makefile.common
+@@ -60,6 +60,7 @@ SOURCES_CXX := \
+ 	$(CORE_DIR)/src/gui/midi.cpp \
+ 	$(CORE_DIR)/src/gui/render_scalers.cpp \
+ 	$(CORE_DIR)/src/gui/render.cpp \
++	$(DOSTAP)/dos-tap.cpp \
+ 	$(CORE_DIR)/src/hardware/adlib.cpp \
+ 	$(CORE_DIR)/src/hardware/cmos.cpp \
+ 	$(CORE_DIR)/src/hardware/dbopl.cpp \
+diff --git a/src/gui/render.cpp b/src/gui/render.cpp
+index 4805607..c368ac1 100644
+--- a/src/gui/render.cpp
++++ b/src/gui/render.cpp
+@@ -214,7 +214,9 @@ static void RENDER_Halt( void ) {
+ }
+ 
+ extern Bitu PIC_Ticks;
++#include "dos-tap.h"
+ void RENDER_EndUpdate( bool abort ) {
++	if (render.updating && !abort) dostap_picture();
+ 	if (GCC_UNLIKELY(!render.updating))
+ #ifdef __LIBRETRO__
+ 	{
+diff --git a/src/hardware/adlib.cpp b/src/hardware/adlib.cpp
+index f796410..75d3893 100644
+--- a/src/hardware/adlib.cpp
++++ b/src/hardware/adlib.cpp
+@@ -22,6 +22,7 @@
+ #include <math.h>
+ #include <sys/types.h>
+ #include "adlib.h"
++#include "dos-tap.h"
+ 
+ #include "setup.h"
+ #include "mapper.h"
+@@ -525,6 +526,7 @@ void Module::DualWrite( Bit8u index, Bit8u reg, Bit8u val ) {
+ 		val |= index ? 0xA0 : 0x50;
+ 	}
+ 	Bit32u fullReg = reg + (index ? 0x100 : 0);
++	dostap_fm( fullReg, val );
+ 	handler->WriteReg( fullReg, val );
+ 	CacheWrite( fullReg, val );
+ }
+@@ -580,6 +582,7 @@ void Module::PortWrite( Bitu port, Bitu val, Bitu /*iolen*/ ) {
+ 		case MODE_OPL2:
+ 		case MODE_OPL3:
+ 			if ( !chip[0].Write( reg.normal, val ) ) {
++				dostap_fm( reg.normal, val );
+ 				handler->WriteReg( reg.normal, val );
+ 				CacheWrite( reg.normal, val );
+ 			}
+diff --git a/src/hardware/mixer.cpp b/src/hardware/mixer.cpp
+index 59ac522..2fd6898 100644
+--- a/src/hardware/mixer.cpp
++++ b/src/hardware/mixer.cpp
+@@ -58,6 +58,7 @@
+ //#define MIXER_SHIFT 14
+ //#define MIXER_REMAIN ((1<<MIXER_SHIFT)-1)
+ 
++#include "dos-tap.h"
+ #define MIXER_VOLSHIFT 13
+ 
+ #define FREQ_SHIFT 14
+@@ -359,6 +360,7 @@ inline void MixerChannel::AddSamples(Bitu len, const Type* data) {
+ 		//Where to write
+ 		mixpos &= MIXER_BUFMASK;
+ 		Bit32s* write = mixer.work[mixpos];
++		const Bit32s tap0 = write[0], tap1 = write[1];
+ 		if (!interpolate) {
+ 			write[0] += prevSample[0] * volmul[0];
+ 			write[1] += (stereo ? prevSample[1] : prevSample[0]) * volmul[1];
+@@ -372,6 +374,7 @@ inline void MixerChannel::AddSamples(Bitu len, const Type* data) {
+ 			}
+ 			write[1] += sample*volmul[1];
+ 		}
++		dostap_mix(name, mixpos, write[0] - tap0, write[1] - tap1);
+ 		//Prepare for next sample
+ 		freq_counter += freq_add;
+ 		mixpos++;
+@@ -407,6 +410,7 @@ void MixerChannel::AddStretched(Bitu len,Bit16s * data) {
+ 		Bits sample = prevSample[0] + ((diff * diff_mul) >> FREQ_SHIFT);
+ 		mixer.work[mixpos][0] += sample * volmul[0];
+ 		mixer.work[mixpos][1] += sample * volmul[1];
++		dostap_mix(name, mixpos, sample * volmul[0], sample * volmul[1]);
+ 		mixpos++;
+ 	}
+ }
+@@ -503,6 +507,7 @@ static void MIXER_MixData(Bitu needed) {
+ 		chan->Mix(needed);
+ 		chan=chan->next;
+ 	}
++	dostap_mixed();
+ #ifndef __LIBRETRO__
+ 	if (CaptureState & (CAPTURE_WAVE|CAPTURE_VIDEO)) {
+ 		Bit16s convert[1024][2];
+diff --git a/src/hardware/pcspeaker.cpp b/src/hardware/pcspeaker.cpp
+index 78193e9..a7d8585 100644
+--- a/src/hardware/pcspeaker.cpp
++++ b/src/hardware/pcspeaker.cpp
+@@ -161,7 +161,9 @@ static void ForwardPIT(float newindex) {
+ 	}
+ }
+ 
++#include "dos-tap.h"
+ void PCSPEAKER_SetCounter(Bitu cntr,Bitu mode) {
++	dostap_speaker(1,cntr,mode);
+ 	if (!spkr.last_ticks) {
+ 		if(spkr.chan) spkr.chan->Enable(true);
+ 		spkr.last_index=0;
+@@ -217,6 +219,7 @@ void PCSPEAKER_SetCounter(Bitu cntr,Bitu mode) {
+ }
+ 
+ void PCSPEAKER_SetType(Bitu mode) {
++	dostap_speaker(0,mode,0);
+ 	if (!spkr.last_ticks) {
+ 		if(spkr.chan) spkr.chan->Enable(true);
+ 		spkr.last_index=0;
+diff --git a/src/hardware/vga_draw.cpp b/src/hardware/vga_draw.cpp
+index 1e88c63..e2c9f51 100644
+--- a/src/hardware/vga_draw.cpp
++++ b/src/hardware/vga_draw.cpp
+@@ -24,6 +24,7 @@
+ #include "render.h"
+ #include "../gui/render_scalers.h"
+ #include "vga.h"
++#include "dos-tap.h"
+ #include "pic.h"
+ 
+ //#undef C_DEBUG
+@@ -924,6 +925,7 @@ static void VGA_VerticalTimer(Bitu /*val*/) {
+ 	default:
+ 		break;
+ 	}
++	dostap_start();
+ 	if (GCC_UNLIKELY(vga.draw.split_line==0)) VGA_ProcessSplit();
+ #ifdef VGA_KEEP_CHANGES
+ 	if (startaddr_changed) VGA_ChangesStart();

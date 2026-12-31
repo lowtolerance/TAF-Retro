@@ -1,0 +1,77 @@
+diff --git a/src/gba/audio.c b/src/gba/audio.c
+index 278e878..7da9f57 100644
+--- a/src/gba/audio.c
++++ b/src/gba/audio.c
+@@ -4,6 +4,7 @@
+  * License, v. 2.0. If a copy of the MPL was not distributed with this
+  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+ #include <mgba/internal/gba/audio.h>
++#include "gba-tap.h"
+ 
+ #include <mgba/internal/arm/macros.h>
+ #include <mgba/core/sync.h>
+@@ -370,6 +371,7 @@ void GBAAudioSample(struct GBAAudio* audio, int32_t timestamp) {
+ 		int psgShift = 4 - audio->volume;
+ 		GBAudioRun(&audio->psg, sample * audio->sampleInterval + audio->lastSample, 0xF);
+ 		GBAudioSamplePSG(&audio->psg, &sampleLeft, &sampleRight);
++		gbatap_sound(audio, sample);
+ 		sampleLeft >>= psgShift;
+ 		sampleRight >>= psgShift;
+ 
+diff --git a/src/gba/renderers/software-private.h b/src/gba/renderers/software-private.h
+index 4f7e9f8..3fd9f6b 100644
+--- a/src/gba/renderers/software-private.h
++++ b/src/gba/renderers/software-private.h
+@@ -255,11 +255,11 @@ static inline unsigned _darken(unsigned color, int y) {
+ 	c |= (a - (a * y) / 16) & 0x1F;
+ 
+ #ifdef COLOR_5_6_5
+-	a = color & 0x7C0;
+-	c |= (a - (a * y) / 16) & 0x7C0;
++	a = (color & 0x7C0) >> 6; /* Round like red does */
++	c |= (a - (a * y) / 16) << 6;
+ 
+-	a = color & 0xF800;
+-	c |= (a - (a * y) / 16) & 0xF800;
++	a = (color & 0xF800) >> 11; /* Round like red does */
++	c |= (a - (a * y) / 16) << 11;
+ #else
+ 	a = color & 0x3E0;
+ 	c |= (a - (a * y) / 16) & 0x3E0;
+diff --git a/src/gba/renderers/video-software.c b/src/gba/renderers/video-software.c
+index c5bc37b..0b3be85 100644
+--- a/src/gba/renderers/video-software.c
++++ b/src/gba/renderers/video-software.c
+@@ -4,6 +4,7 @@
+  * License, v. 2.0. If a copy of the MPL was not distributed with this
+  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+ #include "gba/renderers/software-private.h"
++#include "gba-tap.h"
+ 
+ #include <mgba/core/cache-set.h>
+ #include <mgba/internal/arm/macros.h>
+@@ -567,7 +568,7 @@ static void GBAVideoSoftwareRendererDrawScanline(struct GBAVideoRenderer* render
+ 		softwareRenderer->nextY = y + 1;
+ 	}
+ 
+-	bool dirty = softwareRenderer->scanlineDirty[y >> 5] & (1U << (y & 0x1F));
++	bool dirty = true; /* The tap sees every line. */
+ 	if (memcmp(softwareRenderer->nextIo, softwareRenderer->cache[y].io, sizeof(softwareRenderer->nextIo))) {
+ 		memcpy(softwareRenderer->cache[y].io, softwareRenderer->nextIo, sizeof(softwareRenderer->nextIo));
+ 		dirty = true;
+@@ -616,6 +617,7 @@ static void GBAVideoSoftwareRendererDrawScanline(struct GBAVideoRenderer* render
+ 		for (x = 0; x < GBA_VIDEO_HORIZONTAL_PIXELS; ++x) {
+ 			row[x] = M_COLOR_WHITE;
+ 		}
++		gbatap_line(softwareRenderer, y, true);
+ 		return;
+ 	}
+ 
+@@ -675,6 +677,7 @@ static void GBAVideoSoftwareRendererDrawScanline(struct GBAVideoRenderer* render
+ 	}
+ 
+ 	GBAVideoSoftwareRendererPostprocessBuffer(softwareRenderer);
++	gbatap_line(softwareRenderer, y, false);
+ 
+ 	if (GBARegisterDISPCNTGetMode(softwareRenderer->dispcnt) != 0) {
+ 		if (softwareRenderer->bg[2].enabled == ENABLED_MAX) {

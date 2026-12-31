@@ -122,3 +122,35 @@ export class Recognizer {
     for (let k = 7; k < r.v.length; k++) { const key = r.v.slice(k - 7, k + 1).join(); if (!this.index.has(key)) this.index.set(key, [r, k]); }
   }
 }
+
+/** For sound a program mixes by itself: compress whatever is left over. encode takes 20 ms of samples at 48,000 a second. */
+export class Stream {
+  waiting = []; quiet = 1e9;
+  constructor(encode, sides = 1) { this.encode = encode; this.sides = sides; }
+  /** samples: this frame, interleaved when there are two sides. Returns edits. Silence costs nothing. */
+  take(samples) {
+    const out = [], n = 960 * this.sides;
+    for (const v of samples) this.waiting.push(v);
+    while (this.waiting.length >= n) {
+      const piece = this.waiting.splice(0, n);
+      this.quiet = piece.some(v => Math.abs(v - piece[0]) > 8) ? 0 : this.quiet + 1;
+      // A few silent pieces go out so that the sound can die away.
+      if (this.quiet < 4 && this.encode) out.push({ k: 'stream', data: this.encode(Int16Array.from(piece)) });
+    }
+    return out;
+  }
+}
+/** Averages a signal that holds each value until the next one down to a slower rate. cut removes a steady offset. */
+export class Resampler {
+  at = 0; sum = 0; low = 0;
+  constructor(from, to, cut = 0) { this.per = from / to; this.cut = cut / to; }
+  run(values) {
+    const out = [];
+    for (const v of values) {
+      let left = 1;
+      while (this.at + left >= this.per) { const d = this.per - this.at; this.sum += v * d; left -= d; const x = this.sum / this.per; this.low += (x - this.low) * this.cut; out.push(x - this.low); this.sum = 0; this.at = 0; }
+      this.sum += v * left; this.at += left;
+    }
+    return out;
+  }
+}

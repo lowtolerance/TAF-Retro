@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // node check.mjs path/to/TAF/packages/taf-scene-draft game [frames] [buttons.txt] [bytes a frame]
-// Plays a .nes, .gb, .gbc, .gen, .sfc or .smc game through the general engine. Every pixel must match the emulator. Sound is measured only.
+// Plays a .nes, .gb, .gbc, .gba, .gen, .sfc or .smc game through the general engine. Every pixel must match the emulator. Sound is measured only.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as nesLog from '../nes-stream/log.mjs';
+import { codec } from './codec.mjs';
+import { GbaTranslator } from './gba.mjs';
+import * as gbaLog from './gba-log.mjs';
 import { GameBoyTranslator } from './gb.mjs';
 import * as gbLog from './gb-log.mjs';
 import { GenesisTranslator } from './md.mjs';
@@ -18,13 +21,14 @@ import * as snesLog from './snes-log.mjs';
 const systems = {
   nes: [nesLog, NesTranslator, 'nes-stream/nestap'], gb: [gbLog, GameBoyTranslator, 'general-stream/gbtap'], gbc: [gbLog, GameBoyTranslator, 'general-stream/gbtap'],
   gen: [mdLog, GenesisTranslator, 'general-stream/mdtap'], md: [mdLog, GenesisTranslator, 'general-stream/mdtap'], sfc: [snesLog, SnesTranslator, 'general-stream/snestap'], smc: [snesLog, SnesTranslator, 'general-stream/snestap'],
+  gba: [gbaLog, GbaTranslator, 'general-stream/gbatap'],
 };
 
 const [kit, game, frames = '1500', buttons = '-', link = '60'] = process.argv.slice(2);
 if (!game) { console.error('Usage: node check.mjs path/to/TAF/packages/taf-scene-draft game [frames] [buttons.txt] [bytes a frame]'); process.exit(2); }
 const load = f => import(pathToFileURL(resolve(kit, f))), kind = game.split('.').pop().toLowerCase(), nes = kind === 'nes', [log, System, tapped] = systems[kind] ?? [];
 if (!System) { console.error('Not a console this knows: .' + kind); process.exit(2); }
-const { Engine } = await load('engine.mjs'), { Encoder, quantize } = await load('encoder.mjs');
+const { Engine } = await load('engine.mjs'), { Encoder, quantize } = await load('encoder.mjs'), { repaint } = await load('paint.mjs'), { encode, decode } = kind === 'gba' ? await codec() : {};
 const tool = p => fileURLToPath(new URL('../../build/' + p, import.meta.url)), dir = mkdtempSync(join(tmpdir(), 'general-')), out = ['p', 's', 'b'].map(f => join(dir, f));
 try {
   let script = buttons;
@@ -38,8 +42,8 @@ try {
   if (nes) execFileSync(tool(tapped), [game, script, '0', frames, out[0], out[1]]);
   else execFileSync(tool(tapped), [game, script, frames, out[0], out[1]], { stdio: ['ignore', 'ignore', 'ignore'] });
   // Distinct grays instead of the NES palette, so two similar colors can never be mistaken for a match.
-  const shared = { Engine, Encoder, quantize, link: +link, colors: Array.from({ length: 256 }, (_, i) => i * 0x010101) };
-  const server = new System({ ...shared, rate: 32768 }), client = new Engine(server.setup);
+  const shared = { Engine, Encoder, quantize, repaint, encode, link: +link, colors: Array.from({ length: 256 }, (_, i) => i * 0x010101) };
+  const server = new System({ ...shared, rate: 32768 }), client = new Engine(server.setup, [], decode);
   const sounds = log.readSound(readFileSync(out[1])), sizes = [];
   let pixels = 0, waiting = 0, late = 0, worst = 0;
   for (const p of log.readPicture(readFileSync(out[0]))) {

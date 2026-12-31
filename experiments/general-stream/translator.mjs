@@ -5,7 +5,8 @@ export class Translator {
   known = new Map(); slots = 0;
   stats = { frames: 0, patched: 0, split: 0, pixels: 0, worst: 0 };
   /** link: bytes a frame the connection can carry. */
-  constructor({ Engine, Encoder, quantize, setup, link = 60 }) {
+  constructor({ Engine, Encoder, quantize, repaint, setup, link = 60 }) {
+    this.repaint = repaint;
     this.setup = setup; this.view = new Engine(setup); this.view.raw = true; this.encoder = new Encoder({ depth: setup.depth }); this.quantize = quantize; this.link = link;
   }
 
@@ -99,6 +100,10 @@ export class Translator {
     }
     if (ops.some(o => o.op[0] !== 'fill')) out.push(...runs(this.palette(segment), view.palette).map(([at, data]) => ({ k: 'palette', at, data })));
     if (moved.length) out.push({ k: 'sprites', data: moved });
+    const spun = [];
+    if (sprites && this.matrices) this.matrices(mem).forEach((m, i) => { const d = m?.map((v, j) => v - view.matrices[i][j]); if (d?.some(Boolean)) spun.push([i, d]); });
+    if (spun.length) out.push({ k: 'matrix', data: spun });
+    for (const [at, want, y0, y1] of this.painted?.(segment, ops) ?? []) { const e = this.repaint(view.surfaces, at, want, y0, y1); if (e) out.push(e); }
     return out;
   }
   // Map squares a layer shows, following its per-line scroll.
@@ -114,7 +119,7 @@ export class Translator {
       cells.add(at); tiles.add(bank + this.cell(mem, page, col % pw, row % ph)[0]);
     }
   }
-  #turned([, bank, y0, y1, x, y, dx, dy, ex, ey, first, , edge, , warp], mem, cells, tiles) {
+  #turned([, bank, y0, y1, x, y, dx, dy, ex, ey, first, , edge, , warp, , size], mem, cells, tiles) {
     const [w] = this.setup.size, [pw, ph] = this.setup.page, T = mem.tables;
     if (edge === 2) tiles.add(bank);
     for (let l = y0; l < y1; l++) {
@@ -122,8 +127,8 @@ export class Translator {
       if (warp) [X, Y, a, c] = [T[warp - 1][l], T[warp][l], T[warp + 1][l], T[warp + 2][l]];
       for (let i = 0; i < w; i++) {
         const u = (X + a * i) >> 8, v = (Y + c * i) >> 8;
-        if (edge && (u < 0 || v < 0 || u > 1023 || v > 1023)) continue;
-        const cx = (u & 1023) >> 3, cy = (v & 1023) >> 3, page = first + ((cy / ph) | 0) * 4 + ((cx / pw) | 0), at = (page * ph + (cy % ph)) * pw + (cx % pw);
+        if (edge && (u < 0 || v < 0 || u >= size || v >= size)) continue;
+        const cx = (u & (size - 1)) >> 3, cy = (v & (size - 1)) >> 3, page = first + ((cy / ph) | 0) * 4 + ((cx / pw) | 0), at = (page * ph + (cy % ph)) * pw + (cx % pw);
         if (cells.has(at)) continue;
         cells.add(at); tiles.add(bank + this.cell(mem, page, cx % pw, cy % ph)[0]);
       }
@@ -169,8 +174,8 @@ export class Translator {
     }
     return { count, runs: found };
   }
-  #copy() { const v = this.view; return [v.cells.slice(), v.attrs.slice(), v.bank.slice(), v.palette.slice(), v.sprites.map(s => [...s]), v.tables.map(t => t.slice())]; }
-  #restore([a, b, c, d, e, f]) { const v = this.view; v.cells.set(a); v.attrs.set(b); v.bank.set(c); v.palette.set(d); v.sprites = e.map(s => [...s]); f.forEach((t, i) => v.tables[i].set(t)); }
+  #copy() { const v = this.view; return [v.cells.slice(), v.attrs.slice(), v.bank.slice(), v.palette.slice(), v.sprites.map(s => [...s]), v.tables.map(t => t.slice()), v.matrices.map(m => [...m]), v.surfaces.map(s => s.b.slice())]; }
+  #restore([a, b, c, d, e, f, m, s]) { const v = this.view; v.cells.set(a); v.attrs.set(b); v.bank.set(c); v.palette.set(d); v.sprites = e.map(s => [...s]); f.forEach((t, i) => v.tables[i].set(t)); v.matrices = m.map(x => [...x]); s.forEach((b, i) => v.surfaces[i].b.set(b)); }
 }
 
 const mod = (a, b) => ((a % b) + b) % b;
