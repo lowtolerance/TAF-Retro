@@ -41,7 +41,14 @@ Nobody has listened to any of this yet. The numbers are measurements only.
 
 ## TAF-DOS
 
-`check-taf-dos.mjs` feeds TAF-DOS's own VGA capture to the engine and matches every pixel in 256-color, scrolling and 16-color modes. **TAF-DOS itself was not run with a DOS program**, because its FreeDOS image could not be downloaded where this was written. The programs above ran in DOSBox instead. `memoryOf` in `screen.mjs` is the piece that connects the two.
+`play-taf-dos.mjs` runs a program in TAF-DOS itself and streams it live. It needs TAF-DOS's `experimental/render-by-instruction` branch.
+
+- **Betrayed Alliance** ran for two minutes from the title to typed commands. Every pixel matched, at 1.4 KB a second with music. The longest wait on a simulated 56k line was 1.1 seconds.
+- **The Little Game Engine demo** ran for half a minute in 256 colors with hardware scrolling. Every pixel matched.
+- Key presses were scripted. Nobody has played over a real connection, and button lag is not measured.
+- Sound Blaster samples and the speaker are not hooked up here yet, only AdLib.
+
+`check-taf-dos.mjs` checks the VGA capture alone, without DOS. The table above comes from DOSBox.
 
 ## Try it
 
@@ -54,6 +61,7 @@ Nobody has listened to any of this yet. The numbers are measurements only.
 | `screen.mjs` | Painted screens |
 | `dos-sound.mjs`, `sci-adlib.mjs` | FM, speaker and samples, and SCI songs |
 | `dosbox-tap.patch`, `dos-tap.*`, `dos-run.c`, `dos-log.mjs` | Run DOSBox and log its hardware |
+| `play-taf-dos.mjs` | Run a program in TAF-DOS, live |
 | `check*.mjs`, `vga-probe.asm` | Play, rebuild, compare |
 
 ## Not covered
