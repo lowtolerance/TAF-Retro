@@ -28,21 +28,7 @@ The first four are pictures only. All four free NES games match exactly in both 
 
 ## The general version
 
-`translate.mjs` does the same job without NES chips on the client. It turns each frame into the terms of a general 2D and sound engine, the draft in TAF's `experimental/render-by-instruction` branch, then checks the result against the real picture and patches any difference.
-
-    node experiments/nes-stream/check-general.mjs path/to/TAF/packages/taf-scene-draft games/squirrel_domino.nes 3000
-
-It is also smaller, because it sends only what the screen needs and trickles the rest early. Average bytes per frame before base64, picture and sound:
-
-| Game | NES chips on the client | General engine |
-| --- | ---: | ---: |
-| Squirrel Domino | 14.0 | 9.9 |
-| Concentration Room | 14.6 | 8.9 |
-| Thwaite | 41.8 | 39.7 |
-| Nova, random buttons | 111.2 | 22.5 |
-| Nova, level 1 script | 55.1 | 23.7 |
-
-Pixels match exactly. Sound matches in loudness and pitch but not sample for sample.
+[`../general-stream`](../general-stream) does the same job with no NES chips on the client, and is smaller. It also plays Game Boy games. This folder is the exact version, and supplies the NES tap and sound chip for the other one.
 
 ## Files
 
@@ -52,7 +38,6 @@ Pixels match exactly. Sound matches in loudness and pitch but not sample for sam
 | `picture.mjs` | Write picture changes. Rebuild the picture line by line |
 | `sound-events.mjs` | Write sound register changes. Read them back in time order |
 | `sound-chip.mjs` | The sound chip, following FCEUmm's default quality at 48 kHz |
-| `translate.mjs`, `check-general.mjs` | The general version and its check |
 | `stream.mjs` | One packet per frame. This is the interface to use |
 
 ## How it stays exact
@@ -72,4 +57,4 @@ Pixels match exactly. Sound matches in loudness and pitch but not sample for sam
 
 ## License
 
-GPL-2.0-or-later. `picture.mjs` and `sound-chip.mjs` follow FCEUmm's code closely, so a receiver built from them carries that license too. The general engine in TAF contains none of this code, and `translate.mjs` stays on the server.
+GPL-2.0-or-later. `picture.mjs` and `sound-chip.mjs` follow FCEUmm's code closely, so a receiver built from them carries that license too. The general engine in TAF contains none of this code.

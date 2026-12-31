@@ -1,0 +1,162 @@
+diff --git a/libgambatte/src/sound.cpp b/libgambatte/src/sound.cpp
+index ecd6832..e3f0799 100644
+--- a/libgambatte/src/sound.cpp
++++ b/libgambatte/src/sound.cpp
+@@ -17,6 +17,7 @@
+  *   59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.             *
+  ***************************************************************************/
+ #include "sound.h"
++#include "gb-tap.h"
+ #include "savestate.h"
+ #include <cstring>
+ #include <algorithm>
+@@ -102,6 +103,7 @@ namespace gambatte
+       ch2_.update(buf, soVol_, cycles);
+       ch3_.update(buf, soVol_, cycles);
+       ch4_.update(buf, soVol_, cycles);
++      gbtap_time(cycles);
+    }
+ 
+    void PSG::generateSamples(unsigned long const cycleCounter, bool const doubleSpeed)
+diff --git a/libgambatte/src/sound/channel1.cpp b/libgambatte/src/sound/channel1.cpp
+index 53c1b2e..ea98daf 100644
+--- a/libgambatte/src/sound/channel1.cpp
++++ b/libgambatte/src/sound/channel1.cpp
+@@ -17,6 +17,7 @@
+ //
+ 
+ #include "channel1.h"
++#include "gb-tap.h"
+ #include "../savestate.h"
+ #include <algorithm>
+ 
+@@ -226,6 +227,7 @@ void Channel1::update(uint_least32_t *buf, unsigned long const soBaseVol, unsign
+ 		unsigned long const outHigh = master_
+ 		                            ? outBase * (envelopeUnit_.getVolume() * 2 - 15ul)
+ 		                            : outLow;
++		gbtap_voice(0, cycleCounter_ + cycles - endCycles, (2048 - dutyUnit_.freq()) * 2, master_ ? envelopeUnit_.getVolume() : 0, outBase, dutyUnit_.shape(), dutyUnit_.position(), 0);
+ 		unsigned long const nextMajorEvent = std::min(nextEventUnit_->counter(), endCycles);
+ 		unsigned long out = dutyUnit_.isHighState() ? outHigh : outLow;
+ 
+diff --git a/libgambatte/src/sound/channel2.cpp b/libgambatte/src/sound/channel2.cpp
+index f894e89..82b1c3b 100644
+--- a/libgambatte/src/sound/channel2.cpp
++++ b/libgambatte/src/sound/channel2.cpp
+@@ -17,6 +17,7 @@
+ //
+ 
+ #include "channel2.h"
++#include "gb-tap.h"
+ #include "../savestate.h"
+ #include <algorithm>
+ 
+@@ -122,6 +123,7 @@ void Channel2::update(uint_least32_t *buf, unsigned long const soBaseVol, unsign
+ 		unsigned long const outHigh = master_
+ 		                            ? outBase * (envelopeUnit_.getVolume() * 2 - 15ul)
+ 		                            : outLow;
++		gbtap_voice(1, cycleCounter_ + cycles - endCycles, (2048 - dutyUnit_.freq()) * 2, master_ ? envelopeUnit_.getVolume() : 0, outBase, dutyUnit_.shape(), dutyUnit_.position(), 0);
+ 		unsigned long const nextMajorEvent = std::min(nextEventUnit->counter(), endCycles);
+ 		unsigned long out = dutyUnit_.isHighState() ? outHigh : outLow;
+ 
+diff --git a/libgambatte/src/sound/channel3.cpp b/libgambatte/src/sound/channel3.cpp
+index 4797482..94ababd 100644
+--- a/libgambatte/src/sound/channel3.cpp
++++ b/libgambatte/src/sound/channel3.cpp
+@@ -17,6 +17,7 @@
+ //
+ 
+ #include "channel3.h"
++#include "gb-tap.h"
+ #include "../savestate.h"
+ #include <algorithm>
+ #include <cstring>
+@@ -149,6 +150,7 @@ void Channel3::update(uint_least32_t *buf, unsigned long const soBaseVol, unsign
+ 		unsigned long const endCycles = cycleCounter_ + cycles;
+ 
+ 		for (;;) {
++			gbtap_voice(2, cycleCounter_ + cycles - endCycles, toPeriod(nr3_, nr4_), master_, outBase, rshift_, wavePos_, waveRam_);
+ 			unsigned long const nextMajorEvent =
+ 				std::min(lengthCounter_.counter(), endCycles);
+ 			unsigned long out = master_
+@@ -184,6 +186,7 @@ void Channel3::update(uint_least32_t *buf, unsigned long const soBaseVol, unsign
+ 				break;
+ 		}
+ 	} else {
++		gbtap_voice(2, 0, toPeriod(nr3_, nr4_), 0, outBase, rshift_, wavePos_, waveRam_);
+ 		unsigned long const out = outBase * (0 - 15ul);
+ 		*buf += out - prevOut_;
+ 		prevOut_ = out;
+diff --git a/libgambatte/src/sound/channel4.cpp b/libgambatte/src/sound/channel4.cpp
+index ec22f26..b39e527 100644
+--- a/libgambatte/src/sound/channel4.cpp
++++ b/libgambatte/src/sound/channel4.cpp
+@@ -17,6 +17,7 @@
+ //
+ 
+ #include "channel4.h"
++#include "gb-tap.h"
+ #include "../savestate.h"
+ #include <algorithm>
+ 
+@@ -226,6 +227,7 @@ void Channel4::update(uint_least32_t *buf, unsigned long const soBaseVol, unsign
+ 
+ 	for (;;) {
+ 		unsigned long const outHigh = outBase * (envelopeUnit_.getVolume() * 2 - 15ul);
++		gbtap_voice(3, cycleCounter_ + cycles - endCycles, lfsr_.nr3() < 0xE0 ? toPeriod(lfsr_.nr3()) : 0, master_ ? envelopeUnit_.getVolume() : 0, outBase, lfsr_.nr3() >> 3 & 1, 0, 0);
+ 		unsigned long const nextMajorEvent = std::min(nextEventUnit_->counter(), endCycles);
+ 		unsigned long out = lfsr_.isHighState() ? outHigh : outLow;
+ 
+diff --git a/libgambatte/src/sound/channel4.h b/libgambatte/src/sound/channel4.h
+index 9ec5cde..dde1177 100644
+--- a/libgambatte/src/sound/channel4.h
++++ b/libgambatte/src/sound/channel4.h
+@@ -50,6 +50,7 @@ private:
+ 		virtual void event();
+ 		virtual void resetCounters(unsigned long oldCc);
+ 		bool isHighState() const { return ~reg_ & 1; }
++		unsigned nr3() const { return nr3_; }
+ 		void nr3Change(unsigned newNr3, unsigned long cc);
+ 		void nr4Init(unsigned long cc);
+ 		void reset(unsigned long cc);
+diff --git a/libgambatte/src/sound/duty_unit.h b/libgambatte/src/sound/duty_unit.h
+index 23acd1c..5158bda 100644
+--- a/libgambatte/src/sound/duty_unit.h
++++ b/libgambatte/src/sound/duty_unit.h
+@@ -43,6 +43,8 @@ public:
+ 	//intended for use by SweepUnit only.
+ 	unsigned freq() const { return 2048 - (period_ >> 1); }
+ 	void setFreq(unsigned newFreq, unsigned long cc);
++	int shape() const { return duty_; }
++	int position() const { return pos_; }
+ 
+ private:
+ 	unsigned long nextPosUpdate_;
+diff --git a/libgambatte/src/video/ppu.cpp b/libgambatte/src/video/ppu.cpp
+index 46c3c5c..35dacf9 100644
+--- a/libgambatte/src/video/ppu.cpp
++++ b/libgambatte/src/video/ppu.cpp
+@@ -17,6 +17,7 @@
+ //
+ 
+ #include "ppu.h"
++#include "gb-tap.h"
+ #include "savestate.h"
+ #include <algorithm>
+ #include <cstring>
+@@ -240,6 +241,8 @@ namespace M3Start {
+ 			p.nextSprite = 0;
+ 		}
+ 
++		gbtap_line(p.lyCounter.ly(), p.lcdc, p.scx, p.scy, p.wx, p.winDrawState & win_draw_started ? p.winYPos : 255,
++		           p.cgb && !p.dmgMode, p.vram, p.spriteMapper.oamram(), p.bgPalette, p.spPalette);
+ 		p.xpos = 0;
+ 		p.endx = 8 - (p.scx & 7);
+ 
+@@ -760,6 +763,7 @@ static void plotPixel(PPUPriv &p) {
+ 		if (p.winDrawState == 0 && lcdcWinEn(p)) {
+ 			p.winDrawState = win_draw_start | win_draw_started;
+ 			++p.winYPos;
++			gbtap_window(p.lyCounter.ly(), p.wx, p.winYPos);
+ 		} else if (!p.cgb && (p.winDrawState == 0 || xpos == 166))
+ 			p.winDrawState |= win_draw_start;
+ 	}
