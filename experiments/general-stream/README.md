@@ -2,7 +2,7 @@
 
 An experiment, December 2026. The game and its emulator run on the server. The client holds a 2D and sound engine that knows nothing about consoles, the draft in TAF's `experimental/render-by-instruction` branch. A translator on the server turns each frame into the engine's terms, checks the result against the emulator's picture, and patches any pixel that is wrong.
 
-NES, Game Boy, Game Boy Color, Game Boy Advance, Genesis and SNES work. DOS is in `../dos-stream`. Nothing in TAF-Retro uses this yet.
+NES, Game Boy, Game Boy Color, Game Boy Advance, Genesis and SNES work. DOS is in `../dos-stream` and PlayStation in `../psx-stream`. Nothing in TAF-Retro uses this yet.
 
 ## Try it
 
