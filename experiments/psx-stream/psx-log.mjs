@@ -17,6 +17,8 @@ export function* readPsx(file) {
     else if (k === 'W') { const v = w(), step = l() | 0, L = (w() << 16) >> 16, R = (w() << 16) >> 16; ev.push(['voice', v, { step, L, R, level: (w() << 16) >> 16, flags: w() }, time]); }
     else if (k === 'H') ev.push(['hall', Array.from({ length: 36 }, w)]);
     else if (k === 'N') time += w();
+    else if (k === 'D') { const n = w(); ev.push(['disc', new Int16Array(d.buffer.slice(d.byteOffset + i, d.byteOffset + i + n * 4)), time - n]); i += n * 4; }
+    else if (k === 'R') { const at = l(), n = l(); ev.push(['sounds', at, d.subarray(i, i + n)]); i += n; }
     else if (k === 'A') { const n = l(); heard.push(new Int16Array(d.buffer.slice(d.byteOffset + i, d.byteOffset + i + n * 4))); i += n * 4; }
     else if (k === 'F') { const [x, y, W, H] = [w(), w(), w(), w()], status = l(); for (let r; (r = w()) !== 65535;) { const c = w(), n = w(); for (let j = 0; j < n; j++) vram[r * 1024 + c + j] = w(); } yield { ev, time, heard, screen: { x, y, w: W, h: H, status }, vram }; ev = []; time = 0; heard = []; }
     else throw Error('Bad log at ' + i + ' ' + k);

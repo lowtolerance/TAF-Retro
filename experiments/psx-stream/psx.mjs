@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // PlayStation to the general engine: drawing commands become shapes, projected points become camera moves, voices become notes.
 // This half runs on the server only. The client never learns which console it is showing.
-import { Follower, Library, Notes, pack } from '../general-stream/pack.mjs';
+import { Follower, Library, Notes, Resampler, Stream, pack } from '../general-stream/pack.mjs';
 const rgb = v => [v & 255, (v >> 8) & 255, (v >> 16) & 255], s11 = v => (v << 21) >> 21;
 export class Commands {
   constructor() { this.page = 0; this.win = [255, 0, 255, 0]; this.p = [6, 0, 0, 1023, 511, 0, 0, 0, 0]; this.sent = ''; }
@@ -50,28 +50,43 @@ function hall(r) {
 /** What the sound chip's voices do, as notes for the general player. */
 export class Sound {
   notes = new Notes(); library; level = new Array(24).fill(0);
-  constructor(room) { this.library = new Library(room); this.follow = this.level.map((_, v) => new Follower((t, f, x) => this.notes.send(t, v, f, x, f === 2))); }
+  // Disc music leaves as a compressed stream of one side at 48,000 samples a second.
+  constructor(room, encode) { this.stream = new Stream(encode); this.fit = new Resampler(44100, 48000); this.library = new Library(room, encode?.clip); this.follow = this.level.map((_, v) => new Follower((t, f, x) => this.notes.send(t, v, f, x, f === 2))); }
   static setup = { rate: 44100, samples: 24, gain: 1 };
-  frame(ev, total) {
+  static disc = { sides: 1, gain: 1, wait: 1200, rate: 48000 };
+  frame(ev, total, room) {
+    if (room !== undefined) this.library.room = room;
     const steps = this.level.map(() => []), edits = [];
     for (const [k, v, a, b, t] of ev) {
-      if (k === 'start') this.notes.send(t, v, 0, this.recording(a, b), true);
-      else if (k === 'hall') edits.push(hall(v)); else if (k === 'voice') { const at = b; this.notes.send(at, v, 1, a.step >> 4); this.notes.send(at, v, 4, Math.round(a.L / 128)); this.notes.send(at, v, 5, Math.round(a.R / 128)); this.notes.send(at, v, 6, (a.flags & 1) << 1 | ((a.flags >> 1) & 1)); steps[v].push([at, a.level / 32768]); }
+      if (k === 'start') { const n = this.recording(a, b); this.library.want(n - 1); this.notes.send(t, v, 0, n, true); }
+      else if (k === 'hall') { const h = hall(v); this.hallAt = h.size ? 0x80000 - h.size * 2 : 0x80000; edits.push(h); } else if (k === 'sounds') this.early(v, a); else if (k === 'disc') { const one = []; for (let i = 0; i < v.length; i += 2) one.push((v[i] + v[i + 1]) / 2); edits.push(...this.stream.take(this.fit.run(one).map(Math.round))); } else if (k === 'voice') { const at = b; this.notes.send(at, v, 1, a.step >> 4); this.notes.send(at, v, 4, Math.round(a.L / 128)); this.notes.send(at, v, 5, Math.round(a.R / 128)); this.notes.send(at, v, 6, (a.flags & 1) << 1 | ((a.flags >> 1) & 1)); steps[v].push([at, a.level / 32768]); }
     }
     for (let v = 0; v < 24; v++) { const s = steps[v]; let i = 0, g = this.level[v]; const curve = new Float32Array(total); for (let t = 0; t < total; t++) { while (i < s.length && s[i][0] <= t) g = s[i++][1]; const n = s[i]; curve[t] = n && i ? g + ((n[1] - g) * (t - s[i - 1][0])) / (n[0] - s[i - 1][0]) : g; } this.level[v] = g; this.follow[v].frame(t => curve[t], total); }
     return { edits: [...edits, ...this.library.take()], notes: this.notes.take(total) };
   }
+  memory = new Uint8Array(0x80000);
+  // Recordings are loaded long before they are played. Find where each ends by its flags, and send it when there is room to spare.
+  early(at, data) {
+    const m = this.memory; m.set(data, at); if (at + data.length > this.hallAt) return;
+    let from = at; while (from > 0x1000 && !(m[from - 15] & 1) && at - from < 0x10000 && m.subarray(from - 16, from).some(v => v)) from -= 16;
+    for (let i = from; i < at + data.length; i += 16) {
+      if (!(m[i + 1] & 1)) continue;
+      let loop = -1, start = from; while (start < i && !m.subarray(start, start + 16).some(v => v)) start += 16; from = i + 16;
+      for (const s of new Set([from - 16 - (i - start), start])) if (i - s >= 64 && i - s < 0x10000) { loop = -1; if (m[i + 1] & 2) for (let k = s; k <= i; k += 16) if (m[k + 1] & 4) loop = k - s; if (!(m[i + 1] & 2) || loop >= 0) this.recording(m.slice(s, i + 16), loop); }
+    }
+  }
+  hallAt = 0x80000;
   recording(d, loop) {
     return this.library.id(Buffer.from(d).toString('latin1') + loop, () => { const pcm = decode(d), at = loop < 0 ? -1 : (loop / 16) * 28; let all = pcm;
       // The player's blocks hold 16 samples, so a loop is repeated until it ends on a block.
       if (at >= 0) { const L = pcm.length - at; let n = 1; while ((L * n) % 16) n++; const lead = (16 - (at % 16)) % 16; all = new Int16Array(at + lead + L * n); for (let i = 0; i < all.length; i++) all[i] = pcm[i < pcm.length ? i : at + ((i - at) % L)]; return { data: pack(all).data, loop: at + lead }; }
-      return { data: pack(all).data, loop: -1 }; });
+      return this.library.encode && all.length > 2000 ? { pcm: all } : { data: pack(all).data, loop: -1 }; });
   }
 }
 
 const S = 256;
 export const setup = (w = 320, h = 240) => ({
-  size: [w, h], surfaces: [[1024, 512]], player: Sound.setup,
+  size: [w, h], surfaces: [[1024, 512]], player: Sound.setup, stream: Sound.disc,
   // Memory holds red, green and blue in five bits each. The top bit only marks a pixel, so it does not change the color.
   colors: Array.from({ length: 65536 }, (_, i) => [0, 5, 10].reduce((c, s) => (c << 8) | ((((i >> s) & 31) * 255) / 31 + 0.5), 0)),
 });
@@ -81,9 +96,9 @@ const SHARED = 24;
 export class PsxTranslator {
   commands = new Commands(); hits = [new Map(), new Map(), new Map()]; lights = [new Map(), new Map(), new Map()]; clock = 0;
   stats = { frames: 0, repaired: 0, pixels: 0, shapes: 0, seen3d: 0, corners: 0, sound: 0 };
-  constructor({ Engine, Encoder, quantize, repaint, Out, width, height, room }) {
+  constructor({ Engine, Encoder, quantize, repaint, Out, width, height, room, encode }) {
     this.Out = Out;
-    this.setup = setup(width, height); this.view = new Engine(this.setup); this.view.raw = true; this.encoder = new Encoder({}); this.quantize = quantize; this.repaint = repaint; this.sound = new Sound(room);
+    this.setup = setup(width, height); this.view = new Engine(this.setup); this.view.raw = true; this.encoder = new Encoder({}); this.quantize = quantize; this.repaint = repaint; this.sound = new Sound(room, encode);
   }
   // Several 3D points can land on one pixel. A game works out the corners of a shape one after another, so take the ones made closest together.
   // The same goes for its colors.
@@ -121,8 +136,11 @@ export class PsxTranslator {
     }
     flush(); this.hits = [new Map(), hits[0], hits[1]]; this.lights = [new Map(), lights[0], lights[1]]; stats.frames++;
     const before = s.b.slice(), late = match(vram); if (late) { stats.repaired++; for (let i = 0; i < before.length; i++) if (before[i] !== vram[i]) stats.pixels++; }
-    const heard = this.sound.frame(ev, time), [W, H] = this.setup.size, { x, y, w, h, status } = screen, off = status & (1 << 23) || !w || !h;
+    const heard = this.sound.frame(ev, time, this.spare), [W, H] = this.setup.size, { x, y, w, h, status } = screen, off = status & (1 << 23) || !w || !h;
     const show = off ? ['fill', 0, H, 0] : ['sheet', 0, -1, 0, H, x * S, y * S, Math.round((w * S) / W), 0, 0, Math.round((h * S) / H), 1, -1, 0, 0, 0];
-    return this.encoder.frame({ groups: [[...edits, ...heard.edits]], list: this.quantize([show], 1, W, H), notes: heard.notes });
+    const packet = this.encoder.frame({ groups: [[...edits, ...heard.edits]], list: this.quantize([show], 1, W, H), notes: heard.notes });
+    // Recordings that nobody has asked for yet use only what is free on a modem, once everything before them has gone out.
+    this.queue = Math.max(0, (this.queue ?? 0) - 100) + packet.length + 3;
+    this.spare = this.queue > 115 ? 0 : Math.max(0, Math.min(90, 95 - packet.length + heard.edits.reduce((n, e) => n + (e.k === 'sample' || e.k === 'clip' ? e.data.length : 0), 0))); return packet;
   }
 }

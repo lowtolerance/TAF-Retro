@@ -33,15 +33,27 @@ void psxtap_voice(int v, int step, int l, int r, int level, int flags) {
   static int was[24][5]; if (!out) return; int now[5] = { step, l, r, level, flags }; if (!memcmp(was[v], now, sizeof now)) return; memcpy(was[v], now, sizeof now);
   fputc('W', out); w16(v); w32(step); w16(l & 65535); w16(r & 65535); w16(level & 65535); w16(flags);
 }
-void psxtap_sound(int n, const unsigned short *r) {
+static const unsigned char *spuram;
+void psxtap_sound(int n, const unsigned short *r, const unsigned char *m) {
+  spuram = m;
   static unsigned short was[36]; if (!out) return; unsigned short now[36]; memcpy(now, r + 0xe0, 64);
   /* Loudness of the reverb on both sides, where its memory starts, and whether it is on. */
   now[32] = r[0xc2]; now[33] = r[0xc3]; now[34] = r[0xd1]; now[35] = r[0xd5] >> 7 & 1;
   if (memcmp(was, now, sizeof now)) { memcpy(was, now, sizeof now); fputc('H', out); for (int i = 0; i < 36; i++) w16(now[i]); }
   fputc('N', out); w16(n);
 }
+void psxtap_disc(const int *mix, int n, int volume) {
+  static int was[4096], ready; if (!out || n > 2048) return; if (!ready) { ready = 1; memcpy(was, mix, n * 8); return; }
+  ready = 0; int any = 0; for (int i = 0; i < n * 2; i++) any |= mix[i] - was[i]; if (!any) return;
+  fputc('D', out); w16(n); for (int i = 0; i < n * 2; i++) w16(((mix[i] - was[i]) * volume >> 14) & 65535);
+}
+/* Sound memory that changed, in blocks of 16. The first 4 KB is scratch space, and reverb has its own part at the end. */
+static void sounds(void) {
+  static unsigned char was[0x80000]; if (!spuram) return;
+  for (int i = 0x1000; i < 0x80000;) { while (i < 0x80000 && !memcmp(spuram + i, was + i, 16)) i += 16; if (i >= 0x80000) break; int e = i; while (e < 0x80000 && memcmp(spuram + e, was + e, 16)) e += 16; fputc('R', out); w32(i); w32(e - i); fwrite(spuram + i, 1, e - i, out); memcpy(was + i, spuram + i, e - i); i = e; }
+}
 void psxtap_frame(struct psx_gpu *g) {
-  static uint16_t *was; if (!out) return; if (!was) was = calloc(1024 * 512, 2);
+  static uint16_t *was; if (!out) return; sounds(); if (!was) was = calloc(1024 * 512, 2);
   int x = g->screen.src_x, y = g->screen.src_y, w = g->screen.hres, h = g->screen.vres; fputc('F', out); w16(x); w16(y); w16(w); w16(h); w32(g->status);
   /* All of video memory that changed, row by row, since what is drawn now can be a texture later. */
   for (int j = 0; j < 512; j++) { const uint16_t *a = g->vram + j * 1024; uint16_t *b = was + j * 1024; int i = 0; while (i < 1024) { while (i < 1024 && a[i] == b[i]) i++; if (i == 1024) break; int k = i, e = i; for (; k < 1024 && k - e < 8; k++) if (a[k] != b[k]) e = k; e++; w16(j); w16(i); w16(e - i); for (k = i; k < e; k++) w16(LE16TOH(a[k])); memcpy(b + i, a + i, (e - i) * 2); i = e; } }

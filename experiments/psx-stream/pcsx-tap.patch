@@ -37,7 +37,7 @@ index ee088bb..202efa1 100644
  		gteMAC1 = mac1;
  		gteMAC2 = mac2;
 diff --git a/plugins/dfsound/spu.c b/plugins/dfsound/spu.c
-index 76f76af..15009f3 100644
+index 76f76af..814fda9 100644
 --- a/plugins/dfsound/spu.c
 +++ b/plugins/dfsound/spu.c
 @@ -20,6 +20,7 @@
@@ -72,15 +72,18 @@ index 76f76af..15009f3 100644
     if (ch == 1 || ch == 3)
      {
       do_decode_bufs(spu.spuMem, ch/2, ns_to, spu.decode_pos);
-@@ -678,6 +686,7 @@ static void do_channels(int ns_to)
+@@ -678,7 +686,10 @@ static void do_channels(int ns_to)
      mix_chan(spu.SSumLR, ns_to, s_chan->iLeftVolume, s_chan->iRightVolume);
    }
  
-+  psxtap_sound(ns_to, spu.regArea);
++  psxtap_sound(ns_to, spu.regArea, spu.spuMemC);
++  psxtap_disc(spu.SSumLR, ns_to, 0);
    MixCD(spu.SSumLR, RVB, ns_to, spu.decode_pos);
++  psxtap_disc(spu.SSumLR, ns_to, (((int)regAreaGet(H_SPUcmvolL) << 16) >> 17) * spu_config.iVolume >> 10);
  
    if (spu.rvb->StartAddr) {
-@@ -1019,6 +1028,11 @@ void do_samples(unsigned int cycles_to, int force_no_thread)
+    if (do_rvb)
+@@ -1019,6 +1030,11 @@ void do_samples(unsigned int cycles_to, int force_no_thread)
  
   if (cycle_diff < 2 * 768)
    return;

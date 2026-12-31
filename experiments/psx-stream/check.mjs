@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { codec } from '../general-stream/codec.mjs';
 import { readPsx } from './psx-log.mjs';
 
 const [kit, program, frames = '600', buttons, wav] = process.argv.slice(2);
@@ -16,8 +17,8 @@ const { Engine } = await load('engine.mjs'), { Encoder, quantize } = await load(
 const { PsxTranslator } = await import('./psx.mjs'), tool = process.env.PSXTAP ?? fileURLToPath(new URL('../../build/psx-stream/psxtap', import.meta.url)), dir = mkdtempSync(join(tmpdir(), 'psx-')), log = join(dir, 'log');
 try {
   execFileSync(tool, [resolve(program), buttons ? resolve(buttons) : '/dev/null', frames, log], { stdio: ['ignore', 'ignore', 'inherit'] });
-  const sizes = new Map(); for (const q of readPsx(log)) { const k = q.screen.w + 'x' + q.screen.h; sizes.set(k, (sizes.get(k) ?? 0) + 1); }
-  const [width, height] = [...sizes].sort((a, b) => b[1] - a[1])[0][0].split('x').map(Number), server = new PsxTranslator({ Engine, Encoder, quantize, repaint, Out, width, height, room: 60 }), client = new Engine(server.setup), rows = [], heard = [];
+  const { encode, decode } = await codec(), sizes = new Map(); for (const q of readPsx(log)) { const k = q.screen.w + 'x' + q.screen.h; sizes.set(k, (sizes.get(k) ?? 0) + 1); }
+  const [width, height] = [...sizes].sort((a, b) => b[1] - a[1])[0][0].split('x').map(Number), server = new PsxTranslator({ Engine, Encoder, quantize, repaint, Out, width, height, room: 60, encode }), client = new Engine(server.setup, [], decode), rows = [], heard = [];
   let memory = 0, picture = 0, other = 0;
   for (const q of readPsx(log)) {
     const packet = server.frame(q), r = client.frame(packet), { b } = client.surfaces[0]; rows.push(packet.length); if (wav) heard.push(Buffer.from(r.samples.buffer.slice(0)));

@@ -46,17 +46,26 @@ export class Follower {
 /** Remembers recordings, sends each one once, and spreads long ones over several frames. */
 export class Library {
   known = new Map(); waiting = []; next = 0;
-  constructor(room = 60) { this.room = room; }
+  /** encode, when given, takes 960 samples of a recording at a time. Recordings given as pcm go out that way. */
+  constructor(room = 60, encode) { this.room = room; this.encode = encode; }
   id(key, make) {
     let at = this.known.get(key);
-    if (at === undefined) { at = this.next++; this.known.set(key, at); const { data, loop = -1 } = make(); this.waiting.push({ at, data, loop, sent: 0 }); }
+    if (at === undefined) { at = this.next++; this.known.set(key, at); const { data, pcm, loop = -1 } = make(); this.waiting.push({ at, data, pcm, loop, sent: 0 }); }
     else { const i = this.waiting.findIndex(w => w.at === at); if (i > 0) this.waiting.unshift(...this.waiting.splice(i, 1)); } // Wanted now, so it goes first
     return at + 1;
   }
+  /** This one is playing now, so it goes first and does not wait for spare room. */
+  want(at) { this.hot = at; const i = this.waiting.findIndex(w => w.at === at); if (i > 0) this.waiting.unshift(...this.waiting.splice(i, 1)); }
+  // One piece is a fiftieth of a second, longer than a frame, so a recording that is playing stays ahead at one piece a frame.
+  clip(w) {
+    const LATE = 312, piece = new Int16Array(960), from = w.sent * 960; for (let i = 0; i < 960; i++) piece[i] = w.pcm[from + i] ?? 0;
+    const e = { k: 'clip', at: w.at, from: w.sent, size: w.pcm.length, skip: w.sent ? 0 : LATE, data: this.encode(piece) }; w.sent++; w.done = w.sent * 960 >= w.pcm.length + LATE; return e;
+  }
   take() {
     const out = [];
-    for (let left = Math.ceil(this.room / 9) * 9; this.waiting.length && left > 0; ) {
-      const w = this.waiting[0], n = Math.min(left, w.data.length - w.sent);
+    for (let left = Math.ceil(this.room / 9) * 9 || (this.hot === this.waiting[0]?.at ? 1 : 0); this.waiting.length && left > 0; ) {
+      const w = this.waiting[0]; if (w.pcm) { const e = this.clip(w); out.push(e); left -= e.data.length; if (w.done) this.waiting.shift(); continue; }
+      const n = Math.min(left, w.data.length - w.sent);
       out.push({ k: 'sample', at: w.at, from: w.sent, size: w.data.length, loop: w.loop, data: w.data.subarray(w.sent, w.sent + n) });
       w.sent += n; left -= n; if (w.sent >= w.data.length) this.waiting.shift();
     }

@@ -14,6 +14,8 @@ void psxtap_light(const int32_t *settings, int x, int y, int z, uint32_t base, u
 int psxtap_on(void);
 void psxtap_start(int voice, const unsigned char *data, int size, int loop);
 void psxtap_voice(int voice, int step, int left, int right, int level, int flags);
-void psxtap_sound(int samples, const unsigned short *registers);
+void psxtap_sound(int samples, const unsigned short *registers, const unsigned char *memory);
+/* Music from the disc, found by looking at the mix before and after it is added. volume is 0 before, then the main volume in 1/16384. */
+void psxtap_disc(const int *mix, int samples, int volume);
 void psxtap_frame(struct psx_gpu *g);
 #endif
