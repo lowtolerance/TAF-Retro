@@ -33,8 +33,30 @@ Picture and sound, binary packets, at about 60 frames a second. The wait column 
 
 - Every pixel matched in all 99,900 frames. GBA, Genesis and SNES never needed a patch.
 - With a script that pauses less, the Genesis games averaged 46 and 52 bytes.
-- **No complete SNES game has been tried.** The 39 programs, from Peter Lemon's public collection, cover rotation, scaling, windows, mosaic, blending, per-line effects and music. They are small demonstrations, not games.
+- **Complete SNES games:** Super Mario World averaged 67 bytes a frame over 9,000 frames, World Dance Tour 63, EUC Thrills 27, Pink Wall 27 and Coquí 21. Every pixel matched.
+- The 39 programs, from Peter Lemon's public collection, cover rotation, scaling, windows, mosaic, blending, per-line effects and music. They are small demonstrations, not games.
 - The high SNES numbers are full-screen pictures of 40 to 55 KB, which take 7 to 9 seconds on a modem. The moving ones run at 4 to 52 bytes a frame, loading included.
+
+## Super FX
+
+`superfx.c` adds the chip to LakeSnes. 55 of Peter Lemon's 58 test programs match his reference pictures exactly. The other three differ only in two border lines, where the program's source asks for what we draw.
+
+Programs left alone, 600 to 1,800 frames each, every pixel matching:
+
+| Program | Bytes a frame |
+| --- | ---: |
+| AI arcade and 3D coder, dcower | 17 and 40 |
+| Wireframe cube, keithadler | 154 |
+| Wrong Decade, dcower | 246 |
+| Navier-Stokes, keithadler | 254 |
+| Gaussian splats, dcower | 389 |
+| MonoSH FX2, Nao838861 | 474 |
+| Specimen Tube and Aether FX, dcower | 740 and 851 |
+
+These draw a whole new picture 8 to 60 times a second, so they need 9 to 51 KB a second and do not fit a modem. **No commercial Super FX game has been tried.**
+
+- New artwork is sent as its difference from the tile it replaces, when that is smaller. It saved 1 to 25%.
+- Modes 2 and 4 can scroll each column separately. `column-test.py` makes a test for it: 172 bytes a frame, against 51,405 when every wrong pixel was patched.
 
 ## Sound
 
@@ -59,10 +81,11 @@ See-through layers in any order, sprites of any size, tables that change scroll,
 
 ## Not covered
 
-- SNES 512-pixel and interlaced modes, and scroll that differs by column.
+- SNES 512-pixel and interlaced modes.
 - Genesis shadow and highlight, scroll that differs by column, interlace. The window layer is written but no test game uses it.
 - GBA sprite-shaped windows, sprite mosaic, and uneven mosaic. No test game uses them.
-- Cartridge chips such as Super FX.
+- Cartridge chips other than Super FX.
+- Super FX games on real hardware timing. The chip waits for memory the way the documents describe, but nothing here has been compared with a console.
 - Save states, joining midway, a live connection and input delay.
 - The WebAssembly cores. They need the same taps.
 
@@ -73,6 +96,8 @@ See-through layers in any order, sprites of any size, tables that change scroll,
 | `translator.mjs`, `pack.mjs` | The picture and sound parts every console shares |
 | `nes.mjs`, `gb.mjs`, `gba.mjs`, `md.mjs`, `snes.mjs` | One console each |
 | `*-tap.*`, `*-log.mjs`, `build-*.sh` | Log what the real hardware is about to use |
+| `superfx.c`, `check-superfx.py` | The Super FX chip and its test |
+| `column-test.py` | Makes a column scrolling test |
 | `codec.mjs` | Opus, when it is installed |
 | `check.mjs` | Play, rebuild, compare |
 

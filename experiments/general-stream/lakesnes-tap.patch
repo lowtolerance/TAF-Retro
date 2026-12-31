@@ -1,3 +1,93 @@
+diff --git a/snes/cart.c b/snes/cart.c
+index 48539df..940cc05 100644
+--- a/snes/cart.c
++++ b/snes/cart.c
+@@ -23,6 +23,7 @@ Cart* cart_init(Snes* snes) {
+   cart->romSize = 0;
+   cart->ram = NULL;
+   cart->ramSize = 0;
++  cart->fx = NULL;
+   return cart;
+ }
+ 
+@@ -34,6 +35,7 @@ void cart_free(Cart* cart) {
+ 
+ void cart_reset(Cart* cart) {
+   // do not reset ram, assumed to be battery backed
++  if(cart->fx != NULL) superfx_reset(cart->fx);
+ }
+ 
+ bool cart_handleTypeState(Cart* cart, StateHandler* sh) {
+@@ -70,6 +72,33 @@ void cart_load(Cart* cart, int type, uint8_t* rom, int romSize, int ramSize) {
+   }
+   cart->ramSize = ramSize;
+   memcpy(cart->rom, rom, romSize);
++  free(cart->fx);
++  cart->fx = type == 4 ? superfx_new(cart->rom, romSize, cart->ram, ramSize) : NULL;
++}
++
++// Super FX boards. The chip shares its rom and ram with the console, one side at a time.
++static uint8_t cart_readFx(Cart* cart, uint8_t bank, uint16_t adr) {
++  bank &= 0x7f;
++  if(bank < 0x40 && adr < 0x6000) return adr >= 0x3000 && adr < 0x3400 ? superfx_read(cart->fx, adr, cart->snes->openBus) : cart->snes->openBus;
++  if((bank < 0x40 && adr < 0x8000) || bank == 0x70 || bank == 0x71) {
++    if(superfx_has_ram(cart->fx)) return cart->snes->openBus;
++    return cart->ram[(bank < 0x40 ? adr & 0x1fff : ((bank & 1) << 16) | adr) & (cart->ramSize - 1)];
++  }
++  if(bank >= 0x60) return cart->snes->openBus;
++  if(superfx_has_rom(cart->fx)) {
++    // interrupts still find their way: the chip answers with fixed vectors
++    static const uint8_t vectors[16] = {0, 1, 0, 1, 4, 1, 0, 1, 0, 1, 8, 1, 0, 1, 0xc, 1};
++    return vectors[adr & 15];
++  }
++  return cart->rom[(bank < 0x40 ? (bank << 15) | (adr & 0x7fff) : ((bank & 0x1f) << 16) | adr) & (cart->romSize - 1)];
++}
++
++static void cart_writeFx(Cart* cart, uint8_t bank, uint16_t adr, uint8_t val) {
++  bank &= 0x7f;
++  if(bank < 0x40 && adr >= 0x3000 && adr < 0x3400) superfx_write(cart->fx, adr, val);
++  else if((bank < 0x40 && adr >= 0x6000 && adr < 0x8000) || bank == 0x70 || bank == 0x71) {
++    if(!superfx_has_ram(cart->fx)) cart->ram[(bank < 0x40 ? adr & 0x1fff : ((bank & 1) << 16) | adr) & (cart->ramSize - 1)] = val;
++  }
+ }
+ 
+ bool cart_handleBattery(Cart* cart, bool save, uint8_t* data, int* size) {
+@@ -92,6 +121,7 @@ uint8_t cart_read(Cart* cart, uint8_t bank, uint16_t adr) {
+     case 1: return cart_readLorom(cart, bank, adr);
+     case 2: return cart_readHirom(cart, bank, adr);
+     case 3: return cart_readExHirom(cart, bank, adr);
++    case 4: return cart_readFx(cart, bank, adr);
+   }
+   return cart->snes->openBus;
+ }
+@@ -102,6 +132,7 @@ void cart_write(Cart* cart, uint8_t bank, uint16_t adr, uint8_t val) {
+     case 1: cart_writeLorom(cart, bank, adr, val); break;
+     case 2: cart_writeHirom(cart, bank, adr, val); break;
+     case 3: cart_writeHirom(cart, bank, adr, val); break;
++    case 4: cart_writeFx(cart, bank, adr, val); break;
+   }
+ }
+ 
+diff --git a/snes/cart.h b/snes/cart.h
+index 16e10d4..f32b29d 100644
+--- a/snes/cart.h
++++ b/snes/cart.h
+@@ -9,6 +9,7 @@ typedef struct Cart Cart;
+ 
+ #include "snes.h"
+ #include "statehandler.h"
++#include "superfx.h"
+ 
+ struct Cart {
+   Snes* snes;
+@@ -18,6 +19,7 @@ struct Cart {
+   uint32_t romSize;
+   uint8_t* ram;
+   uint32_t ramSize;
++  SuperFx* fx; // type 4
+ };
+ 
+ // TODO: how to handle reset & load?
 diff --git a/snes/dsp.c b/snes/dsp.c
 index 720c406..4759e4b 100644
 --- a/snes/dsp.c
@@ -46,3 +136,47 @@ index 153aa51..04155ca 100644
    int row = (y - 1) + (ppu->evenFrame ? 0 : 239);
    ppu->pixelBuffer[row * 2048 + x * 8 + 0 + ppu->pixelOutputFormat] = ((b2 << 3) | (b2 >> 2)) * ppu->brightness / 15;
    ppu->pixelBuffer[row * 2048 + x * 8 + 1 + ppu->pixelOutputFormat] = ((g2 << 3) | (g2 >> 2)) * ppu->brightness / 15;
+diff --git a/snes/snes.c b/snes/snes.c
+index 3688180..7c7f10e 100644
+--- a/snes/snes.c
++++ b/snes/snes.c
+@@ -134,6 +134,10 @@ void snes_runCycles(Snes* snes, int cycles) {
+   for(int i = 0; i < cycles; i += 2) {
+     snes_runCycle(snes);
+   }
++  if(snes->cart->fx != NULL) {
++    superfx_run(snes->cart->fx, cycles);
++    cpu_setIrq(snes->cpu, snes->inIrq || superfx_irq(snes->cart->fx));
++  }
+ }
+ 
+ void snes_syncCycles(Snes* snes, bool start, int syncCycles) {
+diff --git a/snes/snes_other.c b/snes/snes_other.c
+index a515d54..7f40840 100644
+--- a/snes/snes_other.c
++++ b/snes/snes_other.c
+@@ -79,8 +79,14 @@ bool snes_loadRom(Snes* snes, const uint8_t* data, int length) {
+     data += 0x200; // move pointer past header
+     length -= 0x200; // and subtract from size
+   }
++  // Super FX boards say so in the header, and keep their ram size elsewhere
++  if(headers[used].cartType == 1 && headers[used].coprocessor == 1) {
++    headers[used].cartType = 4;
++    headers[used].ramSize = headers[used].headerVersion == 3 && headers[used].exRamSize >= 0x8000 && headers[used].exRamSize <= 0x20000 ? headers[used].exRamSize : 0x10000;
++    if(headers[used].chips == 0) headers[used].chips = 3;
++  }
+   // check if we can load it
+-  if(headers[used].cartType > 3) {
++  if(headers[used].cartType > 4) {
+     printf("Failed to load rom: unsupported type (%d)\n", headers[used].cartType);
+     return false;
+   }
+@@ -103,7 +109,7 @@ bool snes_loadRom(Snes* snes, const uint8_t* data, int length) {
+     test *= 2;
+   }
+   // load it
+-  const char* typeNames[4] = {"(none)", "LoROM", "HiROM", "ExHiROM"};
++  const char* typeNames[5] = {"(none)", "LoROM", "HiROM", "ExHiROM", "Super FX"};
+   printf("Loaded %s rom (%s)\n", typeNames[headers[used].cartType], headers[used].pal ? "PAL" : "NTSC");
+   printf("\"%s\"\n", headers[used].name);
+   int bankSize = used >= 2 ? 0x10000 : 0x8000; // 0, 1: LoROM, else HiROM

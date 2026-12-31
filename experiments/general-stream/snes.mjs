@@ -2,8 +2,8 @@
 // Super Nintendo in general engine terms. Runs on the server only.
 import { Follower, Library, Notes } from './pack.mjs';
 import { Translator, fill } from './translator.mjs';
-// Tables: scroll for four layers, then the turned layer, the fixed color, and windows for ten layers and two color switches.
-const XS = 0, WARP = 8, FIXED = 12, WINDOW = 13, TABLES = WINDOW + 12 * 4;
+// Tables: scroll for four layers, then the turned layer, the fixed color, and windows for ten layers and two color switches. Last come scrolls for single columns, across and down.
+const XS = 0, WARP = 8, FIXED = 12, WINDOW = 13, COLUMN = WINDOW + 12 * 4, SETS = 8, TABLES = COLUMN + SETS * 2;
 export const setup = () => ({
   size: [256, 224], page: [32, 32], pages: 80, block: 1, depth: 4, banks: 4352 + 4 * 512, palette: 256, sprites: 128, sized: true, rows16: true, second: true, tint: 0xc0, tables: TABLES,
   colors: Array.from({ length: 32768 }, (_, i) => i),
@@ -144,6 +144,8 @@ export class SnesTranslator extends Translator {
             else {
               // Blocks are counted from the line where the game last set the mosaic. The engine counts from the top, so the scroll makes up the difference.
               const mosaic = g.flags & 8 && r.mosaic > 1 ? r.mosaic : 0, shift = mosaic ? (l % mosaic) - ((l + 1 - r.start) % mosaic) : 0;
+              const own = r.mode === 2 || r.mode === 4 ? this.columns(mem, r, n, 1 + shift) : null;
+              if (own) { this.apart(slots[s], mem, l, n, 1 << depth[n], g.x, g.y + l + 1 + shift, pri + 1, m, mosaic, own); return; }
               this.layer(slots[s], mem, l, n, r.mode === 0 ? n * 32 : 0, 1 << depth[n], g.x, g.y + l + 1 + shift, pri + 1, m, mosaic);
             }
           });
@@ -168,6 +170,32 @@ export class SnesTranslator extends Translator {
     const sy = mosaic ? 0 : y;
     if (p?.mem === mem && p.op[0] === 'plane' && p.op[5] === l && p.op[1] === n * 1024 && p.op[2] === pal && p.op[3] === per && p.op[13] === m && p.op[11] === pri && p.op[14] === mosaic) { p.op[5]++; p.xs.push(x); p.ys.push(y); return; }
     list.push({ op: ['plane', n * 1024, pal, per, l, l + 1, x, y, n * 16, L.cols, L.rows, pri, n, m, mosaic, 0, 0], mem, n, H, xs: [x], ys: [y] });
+  }
+  // Modes 2 and 4 read the third layer's map as scrolls for single columns of the first two.
+  columns(mem, r, n, line) {
+    const g = r.bg[2], bits = g.flags & 4 ? 4 : 3, half = g.flags & 4 ? 512 : 256, valid = n ? 0x4000 : 0x2000, across = [0], down = [0];
+    const value = (k, row) => { const x = k * 8 + g.x, y = row * 8 + g.y; return mem.v[(g.map + (((y >> bits) & 31) << 5) + ((x >> bits) & 31) + (x & half && g.flags & 1 ? 1024 : 0) + (y & half && g.flags & 2 ? (g.flags & 1 ? 2048 : 1024) : 0)) & 0x7fff]; };
+    for (let k = 0; k < 32; k++) {
+      let h = value(k, 0), v = 0;
+      if (r.mode === 2) v = value(k, 1); else if (h & 0x8000) { v = h; h = 0; }
+      across.push(h & valid ? (h & 0x3f8) + 1 : 0); down.push(v & valid ? (((v & 1023) + line) & 1023) + 1 : 0);
+    }
+    if (!across.some(Boolean) && !down.some(Boolean)) return null;
+    mem.columns ??= [];
+    const key = across + '/' + down;
+    let set = mem.columns.indexOf(key);
+    if (set < 0) {
+      if (mem.columns.length === SETS) return [0, 0];
+      set = mem.columns.push(key) - 1;
+      for (const [at, list] of [[COLUMN + set * 2, across], [COLUMN + set * 2 + 1, down]]) { mem.tables[at].fill(0); mem.tables[at].set(list); mem.used.add(at); }
+    }
+    return [across.some(Boolean) ? COLUMN + set * 2 + 1 : 0, down.some(Boolean) ? COLUMN + set * 2 + 2 : 0];
+  }
+  apart(list, mem, l, n, per, x, y, pri, m, mosaic, [across, down]) {
+    const L = mem.layers[n], p = list.at(-1), H = L.rows * 256;
+    x &= L.cols * 256 - 1; y &= H - 1;
+    if (p?.mem === mem && p.op[0] === 'columns' && p.op[5] === l && [n * 1024, 0, per].every((v, i) => p.op[i + 1] === v) && p.op[6] === x && (p.op[7] + l - p.op[4]) % H === y && [pri, n, m, mosaic, across, down].every((v, i) => p.op[i + 11] === v)) { p.op[5]++; return; }
+    list.push({ op: ['columns', n * 1024, 0, per, l, l + 1, x, y, n * 16, L.cols, L.rows, pri, n, m, mosaic, across, down], mem });
   }
   turned(list, mem, r, l, m) {
     const mosaic = r.bg[0].flags & 8 && r.mosaic > 1 ? r.mosaic : 0, edge = r.m7f & 1 ? (r.m7f & 2 ? 2 : 1) : 0, p = list.at(-1), fx = r.m7f & 4, s = [r.sx + (fx ? r.m[0] * 255 : 0), r.sy + (fx ? r.m[2] * 255 : 0), fx ? -r.m[0] : r.m[0], fx ? -r.m[2] : r.m[2]];

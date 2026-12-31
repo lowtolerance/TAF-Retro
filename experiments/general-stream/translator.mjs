@@ -21,11 +21,13 @@ export class Translator {
       // Then in the order the game did it, partway down the screen.
       const after = this.#copy(), g2 = [], l2 = [];
       this.#restore(before);
+      const art = groups[0].filter(e => e.k === 'tiles' || e.k === 'wave' || e.k === 'redraw');
+      art.forEach(e => view.edit(e));
       for (const x of segments) {
         const o = this.ops([x]);
         if (!o.length) continue;
         const g = this.#sync(x, o, []);
-        if (!g2.length) g2.push([...groups[0].filter(e => e.k === 'tiles' || e.k === 'wave'), ...g]);
+        if (!g2.length) g2.push([...art, ...g]);
         else if (g.length) { g2.push(g); l2.push(['mark']); }
         g.forEach(e => view.edit(e));
         l2.push(...o.map(v => v.op));
@@ -35,7 +37,7 @@ export class Translator {
       const alt = this.#wrong(want);
       if (alt.count < bad.count) { groups = g2; list = cut(l2); bad = alt; this.stats.split++; }
       // Tiles found on a rejected try are already counted as sent, so they have to go out anyway.
-      else { this.#restore(after); const had = new Set(groups[0]); groups[0].unshift(...g2.flat().filter(e => e.k === 'tiles' && !had.has(e))); }
+      else { this.#restore(after); const had = new Set(groups[0]); groups[0].unshift(...g2.flat().filter(e => (e.k === 'tiles' || e.k === 'redraw') && !had.has(e)).flatMap(e => (e.k === 'tiles' ? [e] : e.at.map((at, i) => ({ k: 'tiles', at, data: [e.data[i]], depth: e.depth }))))); }
     }
     const s = this.stats;
     s.frames++; s.pixels += bad.count; s.worst = Math.max(s.worst, bad.count);
@@ -59,6 +61,7 @@ export class Translator {
     this.known.set(key, at);
     const depth = this.depth?.(n), px = this.pixels(raw, n), e = { k: 'tiles', at, data: [px], depth }, p = uploads.at(-1);
     this.view.edit(e);
+    if (uploads.fresh) { uploads.push({ n, at, px, depth: depth ?? this.setup.depth }); return at; }
     if (p && p.depth === depth && p.at + p.data.length === at) p.data.push(px); else uploads.push(e);
     return at;
   }
@@ -77,6 +80,7 @@ export class Translator {
       }
     } else if (op[0] === 'sprites') sprites = op;
     else if (op[0] === 'plane') this.#seen(op, mem, cells, tiles);
+    else if (op[0] === 'columns') this.#columned(op, mem, cells, tiles);
     else if (op[0] === 'turn') this.#turned(op, mem, cells, tiles);
     else if (op[0] === 'objects') { sprites = op; sets.add(op[1]); }
     const moved = [];
@@ -91,8 +95,10 @@ export class Translator {
       });
     }
     const banks = [];
-    for (const n of [...tiles].sort((a, b) => a - b)) this.#bank(banks, n, this.#slot(mem, n, uploads));
-    out.push(...uploads.splice(0), ...banks, ...this.#cells(mem, cells));
+    const fresh = [];
+    fresh.fresh = true;
+    for (const n of [...tiles].sort((a, b) => a - b)) { const had = fresh.length, at = this.#slot(mem, n, fresh); if (fresh.length === had) this.#bank(banks, n, at); }
+    out.push(...uploads.splice(0), ...this.#redraws(fresh, mem, cells), ...packed(banks), ...this.#cells(mem, cells));
     for (const [at, want] of this.lines?.(segment) ?? []) {
       let last = 0, moved = false;
       const data = Array.from(want, (v, l) => { const d = v - view.tables[at][l], more = d - last; last = d; if (d) moved = true; return more; });
@@ -119,6 +125,23 @@ export class Translator {
       cells.add(at); tiles.add(bank + this.cell(mem, page, col % pw, row % ph)[0]);
     }
   }
+  #columned([, bank, , , y0, y1, x, y, first, cols, rows, , , , mosaic, across, down], mem, cells, tiles) {
+    const [w] = this.setup.size, [pw, ph] = this.setup.page, T = mem.tables, low = mod(x, 8);
+    for (let k = 0; k <= (w - 1 + low) >> 3; k++) {
+      const a = across ? T[across - 1][k] : 0, d = down ? T[down - 1][k] : 0, col = mod((a ? a - 1 : x - low) + k * 8, pw * 8 * cols) >> 3;
+      for (let l = y0, was = -1; l < y1; l++) {
+        const line = mosaic > 1 ? l - (l % mosaic) : l, row = mod(d ? d - 1 + line : y + line - y0, ph * 8 * rows) >> 3;
+        if (row === was) continue;
+        was = row;
+        // A scroll that is not a multiple of eight can show a second tile in one column.
+        for (const c of a && (a - 1) & 7 ? [col, (col + 1) % (pw * cols)] : [col]) {
+          const page = first + ((row / ph) | 0) * cols + ((c / pw) | 0), at = (page * ph + (row % ph)) * pw + (c % pw);
+          if (cells.has(at)) continue;
+          cells.add(at); tiles.add(bank + this.cell(mem, page, c % pw, row % ph)[0]);
+        }
+      }
+    }
+  }
   #turned([, bank, y0, y1, x, y, dx, dy, ex, ey, first, , edge, , warp, , size], mem, cells, tiles) {
     const [w] = this.setup.size, [pw, ph] = this.setup.page, T = mem.tables;
     if (edge === 2) tiles.add(bank);
@@ -133,6 +156,45 @@ export class Translator {
         cells.add(at); tiles.add(bank + this.cell(mem, page, cx % pw, cy % ph)[0]);
       }
     }
+  }
+  // New artwork, sent as what changed since the tile it replaces when that is smaller. Games that draw their own picture
+  // often keep two and swap, so the last picture may sit a fixed distance away in tile numbers.
+  #redraws(fresh, mem, cells) {
+    if (!fresh.length) return [];
+    const { view } = this, tries = [undefined, 0];
+    if (fresh.length > 3) {
+      const { page: [pw, ph] } = this.setup, votes = new Map();
+      for (const at of cells) { const page = (at / (pw * ph)) | 0, d = view.cells[at] - this.cell(mem, page, at % pw, ((at % (pw * ph)) / pw) | 0)[0]; if (d) votes.set(d, (votes.get(d) ?? 0) + 1); }
+      const [best] = [...votes].sort((a, b) => b[1] - a[1]);
+      if (best?.[1] > 7) tries.push(best[0]);
+    }
+    const make = choose => {
+      const out = new Map();
+      for (const t of fresh) {
+        const [off, was] = choose(t), key = t.depth + '/' + off;
+        if (!out.has(key)) out.set(key, { k: 'redraw', depth: t.depth, off, n: [], at: [], data: [], was: off === undefined ? undefined : [] });
+        const e = out.get(key);
+        e.n.push(t.n); e.at.push(t.at); e.data.push(t.px); e.was?.push(was);
+      }
+      // Later ones must not look at numbers an earlier one just changed, so plain artwork goes last and shared numbers fall back to it.
+      return [...out.values()].sort((a, b) => (a.off === undefined) - (b.off === undefined));
+    };
+    const plain = make(() => [undefined]);
+    if (tries.length === 2 && fresh.every(t => !this.view.bank[t.n])) return plain;
+    const taken = new Map(fresh.map(t => [t.n, t.depth]));
+    const mixed = make(t => {
+      let best = [undefined], least = cost(t.px, null);
+      for (const off of tries.slice(1)) {
+        // A tile some other instruction changes first cannot be used from here.
+        if (off && taken.has(t.n + off)) continue;
+        if (t.n + off < 0) continue;
+        const was = view.shown(t.n + off, t.depth), c = cost(t.px, was);
+        if (c < least) { least = c; best = [off, was]; }
+      }
+      return best;
+    });
+    const size = list => this.encoder.frame({ groups: [list] }, false).length;
+    return size(mixed) < size(plain) ? mixed : plain;
   }
   #bank(banks, n, at) {
     const p = banks.at(-1);
@@ -192,6 +254,9 @@ export class Voices {
   take(total) { const e = this.events.map(([t, ...x]) => [Math.min(t, Math.floor(total / this.tick)), ...x]).sort((a, b) => a[0] - b[0]); this.events = []; return { total, events: e }; }
 }
 
+// Rows that differ, which is close to what the packet will hold.
+function cost(px, was) { let n = 0; for (let y = 0; y < 64; y += 8) { let d = 0; for (let x = 0; x < 8; x++) d |= was ? px[y + x] ^ was[y + x] : px[y + x]; while (d) { n += d & 1; d >>= 1; } } return n; }
+const packed = banks => (banks.length > 2 ? [{ k: 'banks', runs: banks.map(e => [e.at, e.slot, e.n]) }] : banks);
 function runs(now, old) {
   const out = [];
   now.forEach((v, i) => { if (v === old[i]) return; const p = out.at(-1); if (p && i - (p[0] + p[1].length) < 2) { while (p[0] + p[1].length <= i) p[1].push(now[p[0] + p[1].length]); } else out.push([i, [v]]); });
