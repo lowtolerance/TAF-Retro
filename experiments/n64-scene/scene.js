@@ -47,22 +47,33 @@ export function place([a, b], v) { const p = 2 ** a, q = 2 ** b; return new Floa
 export function drift(c, [a, b, x, y]) { const p = a / 65536, q = b / 65536, dx = x / 64, dy = y / 64; for (let i = 0; i < c.length; i += 3) { const u = c[i] - 160, v = c[i + 1] - 120; c[i] = Math.fround(160 + u + u * p - v * q + dx); c[i + 1] = Math.fround(120 + v + u * q + v * p + dy); } }
 // Number nodes no draw uses are free again.
 export function sweep(draws, nodes) { const live = new Set(); for (const d of draws) if (d.nodes) for (const n of d.nodes) live.add(n); for (let i = 0; i < nodes.length; i++) if (!live.has(i)) nodes[i] = null; }
-export const FIELDS = ['prim', 'env', 'primf', 'place0', 'place1', 'lamp', 'eye', 'box', 'nodes'];
+export const FIELDS = ['prim', 'env', 'primf', 'place0', 'place1', 'lamp', 'eye', 'box', 'nodes', 'hide'];
+// Version 2 is for games whose pictures carry no models of their own. See ../dreamcast-scene/SCENE2.md.
 export function picture(r) {
   const w = r.u(), h = r.u(), wrap = r.u(), kind = r.u(), px = new Uint8Array(w * h * 4), W = ['edge', 'repeat', 'mirror'];
   if (kind < 2) { const n = r.u() + 1, pal = r.bytes(n * 4); if (kind === 0) { const row = (w + 1) >> 1, b = r.bytes(row * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const v = b[y * row + (x >> 1)]; px.set(pal.subarray((x & 1 ? v & 15 : v >> 4) * 4, (x & 1 ? v & 15 : v >> 4) * 4 + 4), (y * w + x) * 4); } } else { const b = r.bytes(w * h); for (let i = 0; i < w * h; i++) px.set(pal.subarray(b[i] * 4, b[i] * 4 + 4), i * 4); } }
+  else if (kind === 3) { const n = r.u() + 1, book = r.bytes(n * 16), b = r.bytes((w * h) >> 2); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const q = b[(y >> 1) * (w >> 1) + (x >> 1)], k = (y & 1) * 2 + (x & 1); for (let c = 0; c < 4; c++) px[(y * w + x) * 4 + c] = book[(c * 4 + k) * n + q]; } }
   else { const b = r.bytes(w * h * 4); for (let c = 0; c < 4; c++) for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 4 + c, L = x ? px[i - 4] : 0, U = y ? px[i - w * 4] : 0; px[i] = b[c * w * h + y * w + x] + (x && y ? (L + U) >> 1 : L + U); } }
   return { w, h, wx: W[wrap % 3], wy: W[(wrap / 3) | 0], px };
 }
 export class Scene {
-  constructor() { this.pack = new Inflate(); this.styles = []; this.eyes = []; this.lamps = []; this.nodes = []; this.draws = []; this.clouds = []; this.textures = 0; this.meshes = 0; }
+  constructor(version = 1) { this.version = version; this.held = new Map(); this.fog = null; this.pack = new Inflate(); this.styles = []; this.eyes = []; this.lamps = []; this.nodes = []; this.draws = []; this.clouds = []; this.textures = 0; this.meshes = 0; }
   // on.texture(id, picture) and on.mesh(id, mesh) hear about new things, on.drop(kind, id) about things to forget.
   next(packet, on) {
     const r = new In(this.pack.next(packet)), flags = r.u();
     // Things the server will not draw again: textures, meshes, styles, eyes.
-    if (flags & 2) for (let k = 0; k < 4; k++) for (let n = r.u(), id = 0; n--;) { id += r.u(); if (k === 0) on.drop?.('texture', id); else if (k === 1) on.drop?.('mesh', id); else delete (k === 2 ? this.styles : this.eyes)[id]; }
+    if (flags & 2) for (let k = 0; k < 4; k++) for (let n = r.u(), id = 0; n--;) { id += r.u(); if (k === 0) on.drop?.('texture', id); else if (k === 1) { on.drop?.('mesh', id); this.held.delete(id); } else delete (k === 2 ? this.styles : this.eyes)[id]; }
     for (let n = r.u(); n--;) on.texture(this.textures++, picture(r));
-    for (let n = r.u(); n--;) { const many = r.u(), v = new Int32Array(many * 7); for (let c = 0; c < 5; c++) for (let i = 0, last = 0; i < many; i++) v[i * 7 + c] = last += r.s(); for (let c = 24; c >= 0; c -= 8) for (let i = 0; i < many; i++) v[i * 7 + 5] |= r.b[r.i++] << c; if (r.u()) for (let i = 0; i < many; i++) v[i * 7 + 6] = r.b[r.i++]; const tris = []; for (let t = r.u() * 3, last = 0; t--;) tris.push(last += r.s()); on.mesh(this.meshes++, { v, tris }); }
+    for (let n = r.u(); n--;) { const many = r.u(), v = new Int32Array(many * 7); for (let c = 0; c < 5; c++) for (let i = 0, last = 0; i < many; i++) v[i * 7 + c] = last += r.s(); for (let c = 24; c >= 0; c -= 8) for (let i = 0; i < many; i++) v[i * 7 + 5] |= r.b[r.i++] << c; if (r.u()) for (let i = 0; i < many; i++) v[i * 7 + 6] = r.b[r.i++]; let spec = null; if (this.version > 1 && r.u()) { spec = new Uint32Array(many); for (let c = 24; c >= 0; c -= 8) for (let i = 0; i < many; i++) spec[i] |= r.b[r.i++] << c; } const tris = []; for (let t = r.u() * 3, last = 0; t--;) tris.push(last += r.s()); if (this.version > 1) this.held.set(this.meshes, { v, spec, tris, before: null }); on.mesh(this.meshes++, { v, tris, spec }); }
+    // New places or colors for corners the client already has. Places are guessed from the last step.
+    if (flags & 4) for (let n = r.u(); n--;) {
+      const id = r.u(), what = r.u(), m = this.held.get(id), many = m.v.length / 7;
+      if (what & 1) { const old = m.before ?? m.v.slice(), now = m.v; m.before = now.slice(); for (let c = 0; c < 3; c++) for (let i = c; i < now.length; i += 7) now[i] = 2 * now[i] - old[i] + r.s(); }
+      const tint = (a, step, at) => { for (let c = 24; c >= 0; c -= 8) for (let i = 0; i < many; i++) { const k = i * step + at, q = ((a[k] >>> c) + r.b[r.i++]) & 255; a[k] = (a[k] & ~(255 << c)) | (q << c); } };
+      if (what & 2) tint(m.v, 7, 5); if (what & 4) tint(m.spec ??= new Uint32Array(many), 1, 0);
+      on.edit?.(id, m);
+    }
+    if (flags & 8) { const word = () => [...r.bytes(4)]; this.fog = { table: word(), vertex: word(), density: r.f(), at: r.bytes(256).slice() }; }
     for (let n = r.u(); n--;) this.styles.push(JSON.parse(r.text()));
     for (let n = r.u(); n--;) this.eyes.push({ P: Float32Array.from({ length: 16 }, () => r.f()), view: Array.from({ length: 6 }, () => r.f()) });
     for (let n = r.u(); n--;) { const at = r.u(), d = () => [r.s(), r.s(), r.s()], c = () => [r.u() / 255, r.u() / 255, r.u() / 255], L = { ambient: c(), list: [] }; for (let k = r.u(); k--;) L.list.push({ d: d(), c: c() }); L.look = r.u() ? [[r.f(), r.f(), r.f()], [r.f(), r.f(), r.f()]] : [[1, 0, 0], [0, 1, 0]]; this.lamps[at] = L; }
@@ -85,7 +96,7 @@ export class Scene {
   change(r, d) {
     const m = r.u(), word = () => ((r.b[r.i++] << 24) | (r.b[r.i++] << 16) | (r.b[r.i++] << 8) | r.b[r.i++]) >>> 0;
     if (m & 1) d.prim = word(); if (m & 2) d.env = word(); if (m & 4) d.primf = r.u() / 256; if (m & 8) d.place0 = Array.from({ length: 4 }, () => r.s() / 128); if (m & 16) d.place1 = Array.from({ length: 4 }, () => r.s() / 128);
-    if (m & 32) d.lamp = r.u(); if (m & 64) d.eye = r.u(); if (m & 128) { const b = d.box ?? Array(10).fill(0); d.box = b.map(v => v + r.s()); } if (m & 256) d.nodes = Array.from({ length: r.u() }, () => r.u());
+    if (m & 32) d.lamp = r.u(); if (m & 64) d.eye = r.u(); if (m & 128) { const b = d.box ?? Array(10).fill(0); d.box = b.map(v => v + r.s()); } if (m & 256) d.nodes = Array.from({ length: r.u() }, () => r.u()); if (m & 512) d.hide = Array.from({ length: r.u() * 2 }, () => r.u());
   }
   cloud(r) {
     const n = r.u(); if (!n) return; const c = this.clouds[n - 1] ?? [], b = [r.s(), r.s(), r.s(), r.s()]; drift(c, b); const keep = []; let at = 0;

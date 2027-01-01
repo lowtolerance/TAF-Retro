@@ -4,11 +4,12 @@ const arrows = { A:16,B:32,C:128,D:64 };
 export class Controls {
   tail = '';
   down = new Map();
+  constructor(keys = map) { this.keys = keys; }
   input(bytes,now=performance.now()) {
     this.tail += bytes.toString('latin1');
     while (this.tail.length) {
       const c = this.tail.charCodeAt(0);
-      let bit = map.get(c), event = 1, len = 1, hold = 160;
+      let bit = this.keys.get(c), event = 1, len = 1, hold = 160;
       if (c === 27) {
         if (this.tail.length < 2) break;
         if (this.tail[1] === '_' || this.tail[1] === 'P') {
@@ -22,7 +23,7 @@ export class Controls {
             len=m[0].length;
             const [key,mods] = m[1].split(';');
             event = Number(mods?.split(':')[1] ?? 1);
-            bit = m[2] === 'u' ? map.get(parseInt(key)) : arrows[m[2]];
+            bit = m[2] === 'u' ? this.keys.get(parseInt(key)) : arrows[m[2]];
             if (mods?.includes(':') || m[2] === 'u') hold=2000;
           }
         }
