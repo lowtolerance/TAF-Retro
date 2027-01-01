@@ -12,7 +12,7 @@ index 16857e2..d2215e5 100644
  
     log_cb(RETRO_LOG_INFO, "CRC : 0x%08X\n", cart.crc);
 diff --git a/source/render.c b/source/render.c
-index 1d0b947..159e7f6 100644
+index 1d0b947..70dd5e9 100644
 --- a/source/render.c
 +++ b/source/render.c
 @@ -34,6 +34,7 @@
@@ -23,10 +23,11 @@ index 1d0b947..159e7f6 100644
  /*** Vertical Counter Tables ***/
  extern uint8_t *vc_table[2][3];
  
-@@ -366,6 +367,19 @@ void render_reset(void)
+@@ -366,6 +367,21 @@ void render_reset(void)
  static int32_t prev_line = -1;
  
  /* Draw a line of the display */
++static uint8_t tap_sprites[256]; /* The sprite list as the chip last read it, one line before it is drawn. */
 +static void tap_picture(int32_t line, int32_t y)
 +{
 +	struct { uint8_t reg[11], y, vscroll, mode, extended, kind, x, line; uint16_t ntab, satb, pgtab, coltab, sgtab; } r;
@@ -37,13 +38,22 @@ index 1d0b947..159e7f6 100644
 +	r.ntab = vdp.mode > 7 ? vdp.ntab : vdp.pn; r.satb = vdp.mode > 7 ? vdp.satb : vdp.sa; r.pgtab = vdp.pg; r.coltab = vdp.ct; r.sgtab = vdp.sg;
 +	tap_mem(0, vdp.vram, 0x4000);
 +	tap_mem(1, pixel, 64);
++	tap_mem(2, tap_sprites, 256);
 +	tap_line(&r, sizeof r);
 +}
 +
  void render_line(int32_t line)
  {
  	int32_t view = 1;
-@@ -472,6 +486,7 @@ void render_line(int32_t line)
+@@ -440,6 +456,7 @@ void render_line(int32_t line)
+ 	}
+ 
+ 	/* Parse Sprites for next line */
++	{ int at = (vdp.mode > 7 ? vdp.satb : vdp.sa) & 0x3FFF, n = 0x4000 - at; memcpy(tap_sprites, &vdp.vram[at], n < 256 ? n : 256); }
+ 	if (vdp.mode > 7)
+ 		parse_satb(line);
+ 	else
+@@ -472,6 +489,7 @@ void render_line(int32_t line)
  		/* adjust output line */
  		vline -= top_border;
  		#ifndef _8BPP_COLOR

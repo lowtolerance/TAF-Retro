@@ -45,22 +45,22 @@ One tap, `mini-tap.c`, serves seven emulators. 180 programs ran for 1,200 frames
 
 | System | Programs | Median bytes a frame | Largest average | Real games among them |
 | --- | ---: | ---: | ---: | --- |
-| CHIP-8, SUPER-CHIP, XO-CHIP | 94 | 7.0 | 130 | The whole TAF-Retro collection |
-| Atari 2600 | 42 | 7.2 | 323 | Small games and book examples |
-| Atari 7800 | 9 | 8.2 | 322 | Small samples |
+| CHIP-8, SUPER-CHIP, XO-CHIP | 94 | 7.4 | 130 | The whole TAF-Retro collection |
+| Atari 2600 | 42 | 7.3 | 250 | Small games and book examples |
+| Atari 7800 | 9 | 8.1 | 322 | Small samples |
 | PC Engine | 25 | 12.3 | 74 | **None.** HuC examples and our own test |
 | Master System | 4 | 5.8 | 21 | Raposa do Sol, 21 bytes |
 | Game Gear | 1 | 8.2 | 8 | **None.** One demo |
-| SG-1000 | 1 | 23 | 23 | **None.** Our own test |
+| SG-1000 | 1 | 22 | 22 | **None.** Our own test |
 | Neo Geo Pocket | 2 | 24 | 24 | ngpc-rtype-trilogy, 24 bytes |
-| WonderSwan | 2 | | 278 | **None.** A hardware test at 16 bytes and our own test |
+| WonderSwan | 2 | | 239 | **None.** A hardware test at 16 bytes and our own test |
 
-- 100 bytes a frame is what 56k carries. Nine programs need more once running: one CHIP-8, six Atari 2600, two Atari 7800. `ws-test`, which is deliberately noise, does too.
-- CHIP-8 and the Ataris go out as a painted screen, with a background color for each line. Nothing is sent as Atari sprites yet, so many objects moving at once are expensive. That is the next thing to fix.
-- Patches were needed in `sg-test` (160 frames), `tunnel.gg` (3) and `ws-test` (1,046, about 115 pixels each). The cause has not been found.
+- 100 bytes a frame is what 56k carries. Eight programs need more once running: one CHIP-8, five Atari 2600, two Atari 7800. `ws-test`, which is deliberately noise, does too.
+- CHIP-8 and the Ataris go out as a painted screen with a background color for each line. The server finds separate things and copies them from where they were. That took 13 to 37% off most of the moving 2600 examples. It did nothing for `multisprite.a78` and `doublebuffer.a78`, where about thirty sprites overlap each other and the walls. Reading the 7800's own display lists would be the next step.
+- `ws-test` needs patches in 849 frames, about 114 pixels each. On the WonderSwan a sprite behind the front map still hides later sprites where the map is clear, but not where the map covers it. The engine picks one winner for both. `tunnel.gg` needs 26 pixels in 3 frames, cause not found.
 - `tests/` holds the source of the three test programs written for this: `cl65 -t pce -O`, `nasm -f bin`, and SDCC with devkitSMS's SGlib.
 
-Sound, against the emulator in frequency bands: most programs that make any are 0.3 to 2.4 dB off. Raposa do Sol is 5.6, and eleven others are between 3.8 and 24. The ones examined play very short beeps, where a difference in timing counts heavily, but not all were examined. **Nobody has listened to any of it.** Not covered: PC Engine pitch wobble and CD audio, Master System FM, joined POKEY channels. WonderSwan's Hyper Voice is written but untested.
+Sound, against the emulator in frequency bands over a whole run: every program is within 1.4 dB except dinorun, a CHIP-8 game, at 2.4. The check also prints a stricter number, measured every 43 ms. It runs higher for very short beeps, because Atari voices here start at another point of their waveform. **Nobody has listened to any of it.** Not covered: PC Engine pitch wobble and CD audio, Master System FM, joined POKEY channels. WonderSwan's Hyper Voice is written but untested.
 
 ## Super FX
 

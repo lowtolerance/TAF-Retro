@@ -11,6 +11,7 @@ export function* read(d) {
     else if (k === 'L') f.ev.push(['L', d.subarray(i, i + n)]);
     else if (k === 'V') { const [t, voice, step, left, right, shape] = words(i, 6); f.sound.push({ k, t, voice, step, left, right, shape }); }
     else if (k === 'W') f.sound.push({ k, t: d.readUInt32LE(i), at: d.readUInt32LE(i + 4), data: d.subarray(i + 8, i + n) });
+    else if (k === 'R') f.sound.push({ k, t: d.readUInt32LE(i), voice: d.readUInt32LE(i + 4) });
     else if (k === 'D') { const [t, side, v] = words(i, 3); f.sound.push({ k, t, side, v }); }
     else if (k === 'F') { const w = d.readUInt16LE(i), h = d.readUInt16LE(i + 2); picture = { w, h, want: new Uint16Array(d.buffer.slice(d.byteOffset + i + 4, d.byteOffset + i + n)) }; }
     else if (k === 'A') { yield { ...f, ...picture, rate, fps, total: d.readUInt32LE(i), heard: new Int16Array(d.buffer.slice(d.byteOffset + i + 4, d.byteOffset + i + n)) }; f = { ev: [], sound: [] }; }

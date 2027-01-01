@@ -11,10 +11,10 @@ export const SEE = 255;
 export class ScreenTranslator {
   stats = { frames: 0, patched: 0, pixels: 0, worst: 0, split: 0 };
   /** memory: { pitch, length } when the program scrolls by moving through video memory. Otherwise the screen itself is the surface. */
-  constructor({ Engine, Encoder, quantize, repaint, memory, ...o }) {
+  constructor({ Engine, Encoder, quantize, repaint, follow, memory, ...o }) {
     this.setup = setup(o); this.memory = memory;
     if (memory) this.setup.surfaces = [[memory.pitch, Math.ceil(memory.length / memory.pitch)]];
-    this.view = new Engine(this.setup); this.view.raw = true; this.encoder = new Encoder({ depth: 4 }); this.repaint = repaint; this.quantize = quantize;
+    this.view = new Engine(this.setup); this.view.raw = true; this.encoder = new Encoder({ depth: 4 }); this.repaint = repaint; this.follow = follow; this.quantize = quantize;
     if (memory) this.kept = new Uint16Array(this.view.surfaces[0].b.length);
   }
   /** lines: a background color for each line, shown wherever a pixel is SEE. */
@@ -31,7 +31,12 @@ export class ScreenTranslator {
       list = [layer(0, split, vga.start, this.memory.length)]; if (split < h) list.push(layer(split, h, 0, this.memory.length));
     } else list = [layer(0, h, 0, 0)];
     if (lines) { const back = []; lines.forEach((c, l) => { const p = back.at(-1); if (p?.[3] === c) p[2]++; else back.push(['fill', l, l + 1, c]); }); list.unshift(...back); }
-    const e = this.repaint(view.surfaces, 0, this.memory ? this.kept : pixels);
+    let e = this.repaint(view.surfaces, 0, this.memory ? this.kept : pixels);
+    // With a plain background, whole things can be followed as they move, and squares do for what is left. Send whatever is smallest.
+    if (e && lines && this.follow) {
+      const f = this.follow(view.surfaces, 0, pixels, SEE), size = x => this.encoder.frame({ groups: [[x]] }, false).length;
+      if (f.copies.length) { let least = size(e); for (const x of [f, this.repaint(view.surfaces, 0, pixels, 0, h, f.copies)]) { const n = size(x); if (n < least) { least = n; e = x; } } }
+    }
     if (e) group.push(e);
     list = this.quantize(list, 1, w, h);
     view.draw([group], list);

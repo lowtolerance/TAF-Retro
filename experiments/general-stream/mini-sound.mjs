@@ -46,6 +46,7 @@ export class Hearing {
     for (const e of events) {
       const t = Math.min(e.t, total);
       if (e.k === 'V') voices.set(t, e.voice, [e.step, Math.min(1023, e.left) + Math.min(1023, e.right) * 1024, e.shape]);
+      else if (e.k === 'R') voices.restart(t, e.voice, 0);
       else if (e.k === 'W') last.set(e.at, [...e.data]);
       else taps[e.side].push([(t / setup.clock) * (this.rate ?? 0), e.v]);
     }

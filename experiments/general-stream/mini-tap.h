@@ -10,6 +10,7 @@ void tap_mem(int id, const void *now, int size);          // Log what changed in
 void tap_line(const void *regs, int size);                // One line of the picture, with whatever decided how it looks.
 // Sound, already worked out as voices. time counts from the start of the frame. Values that did not change are dropped.
 void tap_voice(uint32_t time, int voice, uint32_t step, int left, int right, int shape); // step: clocks for each piece of its waveform.
+void tap_start(uint32_t time, int voice);                                                // The waveform begins again.
 void tap_wave(uint32_t time, int shape, const uint8_t *data, int size);                 // A waveform the game drew itself.
 void tap_dac(uint32_t time, int side, int value);                                       // A recording played one value at a time, 0 to 255.
 void tap_total(uint32_t time);                            // How long this frame's sound is, on the same clock.

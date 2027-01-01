@@ -30,6 +30,7 @@ void tap_voice(uint32_t t, int v, uint32_t step, int left, int right, int shape)
   uint32_t now[6] = { t, v, step, left, right, shape }; if (!memcmp(voices[v], now + 2, 16)) return;
   memcpy(voices[v], now + 2, 16); rec('V', 24); fwrite(now, 4, 6, out);
 }
+void tap_start(uint32_t t, int v) { uint32_t now[2] = { t, v }; rec('R', 8); fwrite(now, 4, 2, out); }
 void tap_wave(uint32_t t, int at, const uint8_t *p, int n) {
   uint32_t head[2] = { t, at }; if (lengths[at] == n && !memcmp(waves[at], p, n)) return;
   lengths[at] = n; memcpy(waves[at], p, n); rec('W', 8 + n); fwrite(head, 4, 2, out); fwrite(p, 1, n, out);

@@ -8,8 +8,22 @@ export class PaintedTranslator extends ScreenTranslator {
   constructor({ chip, w, h, ...o }) { const s = soundSetup(chip); super({ ...o, width: w, height: h, sound: { ...s, colors } }); this.hearing = new Hearing(chip, s); }
   frame({ want, sound, total }) {
     const { index, palette, setup: { size: [w, h] } } = this, seen = new Set(want);
+    // A color that takes the place of one that is gone gets its number, so that a flash is one palette change and not new pixels.
+    const taken = new Map();
+    if (this.last) for (let i = 0; i < want.length; i++) { const c = want[i], d = this.last[i]; if (c === d || this.seen.has(c) || seen.has(d)) continue; const key = c * 65536 + d; taken.set(key, (taken.get(key) ?? 0) + 1); }
+    const given = new Set();
+    for (const [key] of [...taken].filter(x => x[1] > 7).sort((a, b) => b[1] - a[1])) {
+      const c = Math.floor(key / 65536), d = key % 65536;
+      if (given.has(c) || given.has(d)) continue;
+      given.add(c).add(d);
+      const at = index.get(d), other = index.get(c);
+      index.set(c, at); palette[at] = c;
+      if (other === undefined) index.delete(d); else { index.set(d, other); palette[other] = d; }
+    }
+    this.last = want; this.seen = seen;
+    const free = () => { const used = new Set(index.values()); for (let i = 0; i < SEE; i++) if (!used.has(i)) return i; return SEE; };
     for (const c of seen) if (!index.has(c)) {
-      let at = index.size;
+      let at = free();
       if (at >= SEE) for (const [k, i] of index) if (!seen.has(k)) { index.delete(k); at = i; break; }
       if (at >= SEE) throw Error('Too many colors at once');
       index.set(c, at); palette[at] = c;

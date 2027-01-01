@@ -60,7 +60,7 @@ function mask(mem, l, at, spans, w) {
 
 /** Tiles 0-511 are the Master System's. 512-1279 are the older modes' background, 1280-5375 their sprites, a pattern and a color each. */
 export class MasterSystem extends Tiled {
-  constructor(o) { super(o, [16384, 64], { page: [32, 32], pages: 2, depth: 4, banks: 5376, palette: 48, sprites: 64, opaque: true }); }
+  constructor(o) { super(o, [16384, 64, 256], { page: [32, 32], pages: 2, depth: 4, banks: 5376, palette: 48, sprites: 64, opaque: true }); }
   line(b) { const w = i => b[i] | (b[i + 1] << 8); return { r: b.subarray(0, 11), y: b[11], vscroll: b[12], mode: b[13], tall: b[14], kind: b[15], vx: b[16], l: b[17], names: w(18), sprites: w(20), patterns: w(22), tints: w(24), shapes: w(26) }; }
   key(l) { return [l.names, l.sprites, l.patterns, l.tints, l.shapes, l.mode, l.r[7] & 15, l.r[1] & 3, l.y - l.l].join(); }
   tile({ m: [v], o }, n) {
@@ -84,16 +84,16 @@ export class MasterSystem extends Tiled {
     return [t & 511, ((t >> 11) & 1) | (t & 0x200 ? 16 : 0) | (t & 0x400 ? 32 : 0) | (t & 0x1000 ? 64 : 0)];
   }
   palette({ mem: { m: [, c], o } }) { return Array.from({ length: 48 }, (_, i) => hue(c, i < 32 ? i : i === 32 ? 16 | (o ? o.r[7] & 15 : 0) : i - 16)); }
-  objects({ m: [v], o }, tall) {
+  objects({ m: [, , v], o }, tall) {
     const out = Array(64).fill(null); if (!o) return out;
     const dy = o.y - o.l;
     if (o.mode > 7) {
-      const s = o.sprites, high = o.r[6] & 4 ? 256 : 0;
+      const s = 0, high = o.r[6] & 4 ? 256 : 0;
       for (let i = 0; i < 64; i++) { let y = v[s + i]; if (!o.tall && y === 208) break; if (y > 240) y -= 256; const x = v[s + 128 + i * 2] - (o.r[0] & 8 ? 8 : 0) - o.vx; y += 1 + dy; if (y > -8 * tall && y < this.size[1] && x > -8 && x < this.size[0]) out[i] = [x, y, (v[s + 129 + i * 2] & (tall === 2 ? 254 : 255)) | high, 1]; else if (y > -8 * tall && y < this.size[1]) out[i] = [-8 - o.vx, y, 0, 1]; }
       return out;
     }
     for (let i = 0; i < 32; i++) {
-      const s = o.sprites + i * 4, a = v[s + 3]; let y = v[s]; if (y === 208) break; if (y > 224) y -= 256;
+      const s = i * 4, a = v[s + 3]; let y = v[s]; if (y === 208) break; if (y > 224) y -= 256;
       const x = v[s + 1] - (a & 128 ? 32 : 0) - o.vx, n = 1280 + (a & 15) * 256 + (tall === 2 ? v[s + 2] & 252 : v[s + 2]); y += 1 + dy;
       if (y <= -8 * tall || y >= this.size[1]) continue;
       out[i * 2] = [x, y, n, 2]; if (tall === 2) out[i * 2 + 1] = [x + 8, y, n + 2, 2];
@@ -108,7 +108,7 @@ export class MasterSystem extends Tiled {
       const { r, y, l, vx } = o, c = mem.m[1], old = o.mode <= 7; mem.o = o;
       if (!(r[1] & 0x40)) { fill(back, y, hue(c, 16 | (r[7] & 15))); continue; }
       const blank = r[0] & 0x20 && o.kind !== 1 && !old, tall = r[1] & 2 ? 2 : 1;
-      if (old) { band(front, 'tiles', y, [0, 0, 0, 0x1111], [vx, l], 512, mem); band(front, 'sprites', y, [0, 0, tall, tall * 4, 0], null, 0, mem); continue; }
+      if (old) { band(front, 'tiles', y, [0, 0, 0, 0x1111], [vx, l], 512, mem); if (l) band(front, 'sprites', y, [0, 0, tall, tall * 4, 0], null, 0, mem); continue; }
       const roll = r[0] & 0x40 && l < 16 && o.kind !== 1 ? 0 : 256 - r[8], shift = roll & 7, clip = Math.max(0, (blank ? 8 : shift ? 8 - shift : 0) - vx), H = o.tall ? 256 : 224;
       if (clip) fill(back, y, hue(c, blank ? 16 | (r[7] & 15) : 0));
       band(front, 'tiles', y, [0, 0, clip, 0], [(roll + vx) & 255, (l + o.vscroll) % H], 512, mem);
@@ -226,7 +226,7 @@ export class WonderSwan extends Tiled {
       const a = s[i * 4 + 1], pal = 8 + ((a >> 1) & 7); let y = s[i * 4 + 2], x = s[i * 4 + 3]; if (y > 150) y = (y << 24) >> 24; if (x >= 249) x -= 256;
       if (x < 224 && y < 144) out.push([x, y, (s[i * 4] | ((a & 1) << 8)) + this.solid(mode, pal), pal | (a & 64 ? 16 : 0) | (a & 128 ? 32 : 0) | (a & 32 ? 64 : 0) | (a & 16 ? 128 : 0), 0x11]);
     }
-    out.sort((a, b) => ((b[3] >> 6) & 1) - ((a[3] >> 6) & 1)); while (out.length < 128) out.push(null);
+    while (out.length < 128) out.push(null);
     return out;
   }
   spareTiles({ mode = 0 }) { return Array.from({ length: mode ? 1024 : 512 }, (_, i) => i + (mode & 2 ? 0 : 1024)); }
