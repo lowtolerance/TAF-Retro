@@ -1,54 +1,99 @@
-# Star Fox 64 • Windows Relay to Linux Nightline
+# Star Fox 64 • N8–N14
 
-The USA Rev 1 cartridge image supplied privately was booted on the VPS.
-A hidden Windows Relay Internet test executable used the native SSH, terminal,
-input and graphics paths with a pinned test host key. Scripted presses entered
-Training, steered the Arwing, flew through rings and fired. The test used a
-standalone instance of Nightline's SSH transport, password verifier, in-memory
-account and a direct N64 session. It did not exercise the regular app shelf,
-a visible desktop, physical controller, speaker output or the campaign.
+The private USA Rev 1 ROM ran in ParaLLEl-N64 on an isolated Linux VPS.
+Nightline's SSH transport and password verifier served a direct test session
+using a private host key, memory-only accounts and a single allowed source IP.
+The Windows build used the native Relay application code in a hidden window,
+a pinned SSH key, scripted keyboard input, GDI capture and offscreen D3D11.
+Both flights booted the game, selected Training, steered and fired. Neither
+test covers the campaign, physical monitor, gamepad or acoustic output.
 
-| Run | Paint interval | Paints | FPS | Received B/s | Pixel CRC mismatches |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Initial login and Training | 13.99 s | 374 | 26.66 | 193,662 | 0 |
-| Fixed two-tick sample | 65.00 s | 1,510 | 23.22 | 658,536 | 0 |
-| Paced, complete run | 79.94 s | 1,516 | 18.95 | 546,318 | 0 |
-| Paced, after first 15 seconds | 64.91 s | 1,171 | 18.02 | 630,413 | 0 |
+## What the runs measure
 
-The fixed-rate test requested 75 seconds. Relay stopped painting near 65 s
-and the host saw an RBI negative receipt. The precise rejection cause is
-unresolved. The retest allowed two outstanding terminal status queries,
-adapted to 2–5 emulator ticks per picture and requested Kitty keyboard flags
-11 for explicit key releases. It completed 80 s. This single run does not
-establish long-term stability or isolate which change helped.
+The default adaptive trial requires the same compressed packet to beat a
+direct update after including all corrections. It can skip a trial early
+if the literal pixel count barely changes. The profiling account instead
+sends eligible mesh predictions deliberately so Relay exercises the rasterizer.
+Both paths can also reuse existing shape or screen-copy operations. The
+original N7 run used mono audio. These tests use timed stereo sample commands.
 
-The paced run painted sequence numbers 2 through 1,542, skipping 25 between
-them, all in the first 15 s. The final painted snapshot was emulator tick
-4,804. The host ended at tick 4,814 and 1,545 frames, including work still
-in flight on disconnect. All 18 Windows GDI captures matched the offscreen
-D3D11 captures. The client recorded 1,544 audio commands. Listening quality
-was not checked. A display checksum covers the resampled 320 by 240 RGB555
-representation. The core initially reported 320 by 237 XRGB8888 at 60.02 Hz.
-Traffic is SSH application data between paints and excludes lower-layer costs.
+The clock starts at first paint. A paint is a displayed sequence in Relay's
+test window, not a game simulation tick. Bandwidth counts SSH application
+bytes between first and last paint, excluding lower network layers. A
+checksum compares opaque BGRA reconstructed from the 320 × 240 RGB555
+scanout against the client. It does not validate native VI output, or prove
+a mesh by itself matched. The input metric measures time to a painted
+pad snapshot before key release, not first visible movement or scanout.
+Percentiles use nearest rank. The same timed keyboard script can reach
+different game states under different scheduling.
 
-Of 102 eligible key presses, 100 appeared in a painted pad snapshot before
-release. Nearest-rank median latency was 135.57 ms and p95 was 186.75 ms for
-those 100. These are not times to first visible game reaction. The other two
-presses are excluded from those percentiles. The longest paint gap was
-170.5 ms. See analyze.py for the exact matching rule.
+## Windows internet results
 
-## Where the bytes went
+| Mode | Painted frames | FPS | KB/s | Median / p95 pad ms | Confirmed presses | CRC mismatches |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| N7 baseline | 1,516 | 18.95 | 546.3 | 135.57 / 186.75 | 100/102 | 0 |
+| Forced mesh | 1,281 | 16.01 | 482.3 | 166.37 / 235.82 | 102/102 | 0 |
+| Adaptive | 1,364 | 17.04 | 503.2 | 153.09 / 216.92 | 101/102 | 0 |
 
-Across the final session the host processed 37,914,248 RDP words, counted
-627,017 textured triangles with perspective enabled, 603,090 depth-enabled
-triangles and 60,314 texture rectangles. Counts refer to command flags and
-include non-display targets. Of 1,545 generated frames, only three used the
-RBI shape trial. The host selected 214 resolved region copies. Most visual
-detail traveled as changed pixel spans. The client reused sample slots and
-received playback commands for mixed audio. No raw cartridge data was
-required on the client. This is a working hybrid path with substantial
-bandwidth cost. A client-side N64 rasterizer and native sound microcode
-translation remain open work.
+### After the first 15 seconds
 
-The temporary firewall rule and listener, Windows test profile and VPS files
-were removed. Production retained the original process ID and start time.
+| Mode | FPS | KB/s | Bytes per paint interval | Sequence gaps |
+| --- | ---: | ---: | ---: | ---: |
+| N7 baseline | 18.02 | 630.4 | 34,984 | 0 |
+| Forced mesh | 14.58 | 552.8 | 37,914 | 0 |
+| Adaptive | 15.69 | 576.8 | 36,759 | 0 |
+
+The two new runs completed 80 seconds each. The first 15 seconds include
+boot and menu navigation. There were 23 and 22 sequence gaps respectively
+between the first and last paints, all during those first 15 seconds. No
+gaps occurred during the measured flight windows. All 36 Windows
+captures agreed with the Direct3D reference and their center-sampled RGB
+checksums matched the server values independently.
+
+Both runs missed 30 displayed FPS, 50 KB/s and an 80 ms median. Fewer
+bytes per second came with fewer painted frames. Once in Training, the new
+runs required more bytes per paint interval than N7. The measurements do
+not isolate the cost of stereo, different flight paths, renderer CPU time
+or changes in network timing.
+
+## What Relay actually rendered
+
+The forced session generated 1,307 packets, including 1,015 with MESH1
+instructions and 7,391 textured triangle draws. The texture lookup matched
+7,382 times. The host reused 1,376 geometry entries without a vertex update.
+The host shadow renderer counted only 223 changed display pixels that the
+mesh stage brought to the final value before corrections. This counts
+matching changes, not all fragments or distinct positions. Even with high
+texture reuse, predicting the visible result was the bottleneck.
+
+The adaptive session evaluated 1,096 mesh candidates and selected zero.
+This includes early rejections based on literal count. The accepted
+adaptive path used 158 resolved region copies, three legacy shape frames
+and pixel updates. Both modes used client-side audio playback. The host
+translated 10,205 and 10,204 stereo DMA submissions, respectively. These
+numbers cover the host through disconnect, including work not yet painted.
+The live profile does not price losing packets. Zeroes in its priced and
+extraBytes fields do not indicate zero overhead. Raw byte fields measure
+array sizes before dictionary and wire compression.
+
+A separate Linux run verified all 55,296,000 RGB555-derived display pixels
+over 720 packets. Of 498 mesh candidates priced against direct updates under
+the same prior dictionary, one was smaller. The sum of immediate differences
+was 86,470 extra packet bytes. This is not a replay of a separate paint-only
+stream. The offline decoder also produced 766,484 stereo sample pairs, with
+different left and right values in 463,094 pairs. No listening test was run.
+
+## Interpretation
+
+The generic 3D path works end to end. It remains experimental. The host
+samples a small portion of the scene. It cannot reproduce the full set of
+materials, filtering, dither, coverage or occlusion with the current
+translation. The AI adapter translates stereo buffer dispatches. It retains
+the upstream mixer on the host. Follow-up work should identify visible
+primitives and match their material equations before expanding the draw
+budget. Measure changed-pixel contribution and bytes saved on the same
+recorded scene.
+
+The temporary accounts, source-restricted firewall allowance, listener,
+private copies, key, profile directories and VPS test tree were removed.
+Production kept its process ID and original start time. No paid CI ran.

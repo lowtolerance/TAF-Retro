@@ -2,7 +2,8 @@ import { TextureCache } from './textures.mjs';
 import { spans } from './spans.mjs';
 // Host-side prediction only. The final RGBA5551 scanout is authoritative.
 import { Encoder, ShapeCoder, Shapes, quantize, repaint } from '@lowtolerance/rbi';
-import { SampleBank } from './audio.mjs';
+import { Projector } from './project.mjs';
+import { DmaVoices, SampleBank } from './audio.mjs';
 import { Out } from '@lowtolerance/rbi/wire';
 
 const expand = x => (x << 3) | (x >> 2);
@@ -118,15 +119,22 @@ function predict(words, state, width, height, origin) {
 }
 
 export class N64Stream {
-  constructor(width = 320, height = 240, { rate, live = false } = {}) {
+  constructor(width = 320, height = 240, { rate, live = false, mesh=false, stereo=false, profile=false, measure=true } = {}) {
     if (![width, height].every(n => Number.isInteger(n) && n > 0 && n <= 1024)) throw RangeError('Bad dimensions');
     const w = power(width), h = power(height);
     this.setup = { size: [width,height], surfaces: [[w,h]], colors: Array.from({ length: 32768 }, (_,i) => rgb(i)) };
     this.surface = { w, h, b: new Uint16Array(w*h) };
     this.state = { clip: [0,0,width,height], primitive: 0, fill: 0 };
+    if (mesh) {
+      this.setup.mesh=1;
+      this.projector=new Projector();
+      this.profile=profile;
+      this.measure=measure;
+    }
     if (rate) {
-      this.setup.player = { rate, samples:1 };
-      this.bank = new SampleBank();
+      this.setup.player = { rate, samples:stereo?2:1 };
+      if(stereo)this.dmaBank=new DmaVoices();
+      else this.bank = new SampleBank();
     }
     this.textures = new TextureCache();
     this.live = live;
@@ -135,7 +143,7 @@ export class N64Stream {
     this.list = quantize([['sheet',0,-1,0,height,0,0,256,0,0,256,1,-1,0,0,0]], 1, width, height);
   }
 
-  frame({ words = new Uint32Array(), origin = 0, pixels, pcm = new Int16Array() }) {
+  frame({ words = new Uint32Array(), origin = 0, pixels, primitives=[], displayHeight=240, offset=0, dma, stereo, pcm = new Int16Array() }) {
     const [width,height] = this.setup.size;
     if (!(words instanceof Uint32Array) || words.length > 1048576 ||
         !(pixels instanceof Uint16Array) || pixels.length !== width * height ||
@@ -146,7 +154,7 @@ export class N64Stream {
     for (let y = 0, i = 0; y < height; y++)
       for (let x = 0; x < width; x++) want[y*s.w+x] = pack(pixels[i++]);
 
-    const sound = this.bank?.frame(pcm);
+    const sound = this.dmaBank?.frame(stereo,dma) ?? this.bank?.frame(pcm);
     const encode = (edits, commit = false) => this.encoder.frame({ notes:sound?.notes, groups: [edits.filter(Boolean).concat(sound?.edits ?? [])], list: this.list }, commit);
     const direct = [this.live ? spans(s,want) : repaint([s], 0, want, 0, height)];
     const trial = shapes.length && direct[0] && (!this.live || (shapes.length <= 256 && direct[0].colors.length > 128));
@@ -177,9 +185,38 @@ export class N64Stream {
         selected=candidate;
       }
     }
+    let meshStats,trialMesh=false;
+    if(this.projector && selected===direct && direct[0] && primitives.length) {
+      const proposal=this.projector.trial(s,primitives,primitives[0].address,4096,displayHeight,offset);
+      if(proposal){
+        trialMesh=true;
+        const {edit,temp,stats}=proposal;
+        const correction=spans(temp,want);
+        const candidate=[edit,correction];
+        // In live profiling mode avoid compressing each frame three times.
+        // In adaptive mode, skip expensive trials with no reduction in literals.
+        const price=this.profile ? this.measure :
+          !this.live || (correction?.colors.length??0)+16<direct[0].colors.length;
+        if(price)baseline ??= encode(direct).length;
+        const bytes=price ? encode(candidate).length : null;
+        // Profiling deliberately sends some losing trials to qualify real client
+        // rendering. The normal path only sends a trial if it saves bytes.
+        if(this.profile || (price && bytes<baseline)) {
+          let contributed=0;
+          for(let i=0;i<want.length;i++)
+            if(s.b[i]!==want[i] && temp.b[i]===want[i])contributed++;
+          meshStats={...stats,contributed,extraBytes:price?bytes-baseline:0,priced:Number(price),
+            repairPixels:correction?.colors.length??0, wins:Number(price && bytes<baseline)};
+          selected=candidate;
+          proposal.commit();
+        }
+      }
+    }
     const packet = encode(selected, true);
     s.b = want;
     this.state = state;
-    return { packet, baseline: baseline ?? packet.length, predicted: shapes.length, skipped, mismatches, usedShapes: selected[0]?.k === "shapes", copies, modes };
+    const rawPaint=selected.reduce((n,e)=>n+(e?.colors?.byteLength??0),0);
+    const rawMesh=selected[0]?.k==='mesh'?selected[0].commands.reduce((n,c)=>n+4*c.length,0):0;
+    return { packet, meshStats, trialMesh, rawPaint, rawMesh, audioEvents:sound?.notes.events.length??0, baseline: baseline ?? packet.length, predicted: shapes.length, skipped, mismatches, usedShapes: selected[0]?.k === "shapes", copies, modes };
   }
 }

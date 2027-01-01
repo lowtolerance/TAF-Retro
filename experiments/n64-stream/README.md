@@ -5,35 +5,49 @@ door. It requires an existing authorized ROM and a compatible Relay client.
 Nothing here registers a game with the regular Retro shelf or starts a service
 on install. No ROM, save, private board files, media or credentials are included.
 
-## Host and client responsibilities
+## N8 through N14
 
-- **N2** links a headless libretro frontend to ParaLLEl-N64. The hook sees
-  complete post-RSP commands, including multiword triangles. The frontend
-  supplies controller state, captures XRGB8888 VI callbacks, samples a 320 by
-  240 RGB555 display and downmixes AI audio to mono. Input and output use
-  private little-endian pipes. The most recent 320-wide color target is a
-  prediction hint. It need not be the displayed buffer.
-- **N3** tracks texture source addresses, tile descriptors, TMEM base indices,
-  loads, palette loads, normal and flipped rectangles. Angrylion owns the
-  actual 4 KiB TMEM. The RBI cache uses the previous screen as its backing
-  store. It tries copies of matching resolved regions and prices the required
-  corrections. Addresses alone can never authorize dropping a change.
-- **N4** uses Angrylion on the host for perspective division, depth testing,
-  color combining, blending and coverage. The adapter tracks modes and
-  projects triangle regions for reuse. It tries flat and shaded RBI triangles
-  on smaller batches. It does not send N64 texture memory, Z buffers or
-  combiner programs to Relay. Complex 3D scenes mostly use pixel spans.
-- **N5** encodes mixer output into four-bit RBI sample blocks, retains up to
-  256 sample slots and emits play/level/rate/pan commands. This is lossy,
-  mono, and specific to a 32,040 Hz source in the demonstration. It does
-  not decode arbitrary audio microcode into separate instruments.
-- **N6–N7** use the private game file and the Windows Relay Internet test
-  client. The controller mapping accepts Enter for Start, Z for N64 A,
-  X for C-down and the arrows for fixed-strength analog stick motion.
+Use the [RBI MESH1 revision](https://github.com/lowtolerance/RBI/tree/2c405e1980e3c6a5414caa390e8bb0ac87a27193)
+and [matching Relay](https://github.com/lowtolerance/Relay/tree/d3151be07d55ede8c22695551f6764e70aa16db8).
+The client is generic. Only this host directory interprets console data.
+
+- N8 and N9 recover triangle corners, depth and texture gradients from
+  post-RSP command words. MESH1 interpolates texture coordinates using
+  reciprocal W, clips raster samples to the surface and depth interval,
+  and independently controls depth testing and writes.
+- N10 captures decoded texels from synchronous Angrylion TMEM for eligible
+  textured triangles. The client retains texture slots. Hash hits require
+  a full equality check. The capture is bounded to 65,536 words per step
+  and skips palette lookup and oversized tiles. Up to four recent display
+  targets are retained to account for VI lag. Screen region copies remain
+  available for rectangles and projected imagery.
+- N11 exposes bounded color equations, linear fog, opacity and cutout in RBI.
+  The game adapter approximates material state with tint or modulation,
+  wrapping and cutout. It does not fully translate the console combiner or
+  fog modes. Real texture filtering, coverage and other differences require
+  final scanout comparison and repairs.
+- N12 retains geometry slots and sends only changed fields. Translation is
+  separated from local coordinates. An affine viewport matrix compensates
+  for VI height and display origin. The host samples at most eight textured
+  triangles within a small raster budget per candidate frame. It does not
+  reconstruct the original scene graph or offload full-frame 3D.
+- N13 taps native audio-interface DMA submissions before the frontend
+  smoother. Each submission drives timed left and right RBI sample starts
+  with separate pan and slot banks. The samples are lossy four-bit blocks.
+  This translates buffer playback, not the RSP mixer or individual instruments.
+  Sample rate is fixed to the tested 32,040 Hz setup.
+- N14 uses Nightline transport and password authentication, an in-memory
+  test account and a direct door. See N7.md for the earlier baseline.
+  The host maintains an authoritative renderer and compares sampled RGB555
+  frames. Rendering work and matching later checksums are distinct metrics.
+
+The control mapping uses Enter for Start, Z for N64 A, X for C-down and
+the arrows for fixed-strength stick motion. The program runs one emulator
+per session. The frontend pipes are private little-endian binary streams.
 
 ## Reproduce locally
 
-Use Node 24 and the root package's pinned optional @lowtolerance/rbi dependency.
+Use Node 24 and the MESH1 dependency pinned in this directory's package.json.
 From this directory run
 
     node --test n64.test.mjs
@@ -63,11 +77,16 @@ key at testkey, a randomly generated temporary password in a mode 0600 file
 named pass, and a source-restricted test port. Configure TEST_PEER and
 TEST_PORT for that IPv4 address and port. Run node isolated.mjs as an
 unprivileged user with a time limit and resource caps. The harness uses
-Nightline's SSH transport and password verifier with a single ephemeral
-in-memory identity, RbiTest. It launches the emulator directly after a
+Nightline's SSH transport and password verifier with two temporary
+identities sharing the same temporary password. RbiProfile requires MESH1
+and sends qualifying mesh candidates even if more expensive. RbiTest
+selects adaptive mode, skipping unlikely wins and retaining a mesh only if
+its compressed packet beats the direct trial. Legacy clients get the
+non-mesh path. Run node trace.mjs game.z64 for a separate offline test
+that prices both encodings, verifies every pixel and checks stereo output. The SSH harness launches the emulator directly after a
 successful login and RBI negotiation. The normal menus are bypassed.
 
-Pin the independent test key in the Relay experimental/rbi-gameplay test
+Pin the independent test key in the Relay experimental/rbi-mesh1 test
 client. Run from a fresh empty profile as described in its tests/RBI-INTERNET.md.
 Run python3 analyze.py PROFILE_DIRECTORY on a single session. Use a fresh
 session after loss, rejection or reset. Remove the temporary rule, processes,
@@ -78,3 +97,18 @@ over opaque BGRA reconstructed from that display, not native VI pixels.
 A terminal status response limits outstanding work but says nothing about
 physical scanout. The input metric ends when Relay paints a pad snapshot
 while the key is held. Monitor latency and acoustic output are unmeasured.
+
+## Regression commands
+
+Run node --test n64.test.mjs from this directory. The additional command
+node bridge-check.mjs /path/to/Relay/rbi/engine.js checks 300 synthetic
+packets in the generated client under Node, comparing both audio and pixels
+to a second reference decoder. Execute this only on a trusted local build.
+
+For Windows use the environment values in training.json for the 80-second
+session. Set RBI_USER to RbiProfile or RbiTest, supply RBI_HOST, RBI_PORT,
+RBI_PASSWORD and RBI_PIN separately, and launch the compiled rbi-internet
+executable inside an empty directory. The same wall-clock script does not
+guarantee identical game states across two connections. To check the 3x
+window captures against the individual server checksums, use Pillow and
+python3 verify_captures.py PROFILE_DIRECTORY.

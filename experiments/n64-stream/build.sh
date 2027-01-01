@@ -11,6 +11,15 @@ git -C core checkout -q --detach FETCH_HEAD
   src=mupen64plus-video-angrylion/n64video.c
   sed -i '/^ *al_capture_cmd(cmd_buf, rdp_cmd_len);/a\            {extern void rbi_cmd(const uint32_t *, unsigned); rbi_cmd(cmd_buf, rdp_cmd_len);}' "$src"
   grep -q 'rbi_cmd(cmd_buf' "$src"
+  cp ../tiles.inc mupen64plus-video-angrylion/n64video/tiles.inc
+  sed -i '/^    uint32_t cmd_id = CMD_ID(args);/a\    #include "tiles.inc"' mupen64plus-video-angrylion/n64video/rdp.c
+  audio=mupen64plus-core/src/plugin/audio_libretro/audio_backend_libretro.c
+  sed -i '/^   frames = size >> 2;/a\   {extern void rbi_dma(const void *,size_t); rbi_dma(buffer,size);}' "$audio"
+  grep -q 'include "tiles.inc"' mupen64plus-video-angrylion/n64video/rdp.c
+  grep -q rbi_dma "$audio"
+  vi=mupen64plus-video-angrylion/n64video/vi.c
+  sed -i '/^    frame_buffer = .*VI_ORIGIN.*;/a\    {extern void rbi_vi(uint32_t); rbi_vi(frame_buffer);}' "$vi"
+  grep -q rbi_vi "$vi"
   # The frontend supplies rbi_cmd, and the final link checks unresolved symbols.
   sed -i 's/-Wl,--no-undefined//g' Makefile
   make -j2 HAVE_OPENGL=0 HAVE_GLIDE64=0 HAVE_GLIDEN64=0 HAVE_GLN64=0 HAVE_RICE=0 HAVE_PARALLEL=0 HAVE_PARALLEL_RSP=0

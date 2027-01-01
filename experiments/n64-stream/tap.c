@@ -12,6 +12,31 @@ static uint16_t pixels[320*240];
 static int16_t audio[65536];
 static unsigned na;
 static int format;
+static uint32_t display, display_height;
+void rbi_vi(uint32_t origin){display=origin;}
+static uint32_t records[65536], used, chunks[2048], nchunks, samples;
+static int16_t stereo[65536];
+int mesh_room(void){return used+1100<=65536;}
+void mesh_record(const uint32_t *h,const uint32_t *p,const uint16_t *tex) {
+    unsigned n=h[8], count=h[1]*h[2];
+    if(n>44 || count>2048 || !mesh_room())return;
+    memcpy(records+used,h,36);used+=9;
+    memcpy(records+used,p,n*4);used+=n;
+    records[used+count/2]=0;
+    memcpy(records+used,tex,count*2);used+=(count+1)/2;
+}
+// Capture each native stereo DMA submission before the frontend smoother.
+void rbi_dma(const void *src,size_t size) {
+    const unsigned char *p=src;
+    size_t frames=size/4;
+    if(!frames || frames>32768-samples || nchunks>=2048)return;
+    chunks[nchunks++]=frames;
+    for(size_t i=0;i<frames;i++,p+=4){
+        stereo[2*samples]=(int16_t)(p[3]*256+p[2]);
+        stereo[2*samples+1]=(int16_t)(p[1]*256+p[0]);
+        samples++;
+    }
+}
 static void logger(enum retro_log_level level,const char *s,...) {
     if(level<RETRO_LOG_WARN)return;
     va_list a; va_start(a,s); vfprintf(stderr,s,a); va_end(a);
@@ -31,7 +56,7 @@ static bool env(unsigned c,void *data) {
         struct retro_variable *v=data;
         if(!strcmp(v->key,"parallel-n64-gfxplugin"))v->value="angrylion";
         else if(!strcmp(v->key,"parallel-n64-rspplugin"))v->value="cxd4";
-        else if(!strcmp(v->key,"parallel-n64-angrylion-multithread"))v->value="2";
+        else if(!strcmp(v->key,"parallel-n64-angrylion-multithread"))v->value="off";
         else if(!strcmp(v->key,"parallel-n64-angrylion-vioverlay"))v->value="Unfiltered";
         else {v->value=NULL;return false;}
         return true;
@@ -50,6 +75,7 @@ static int16_t input(unsigned p,unsigned d,unsigned idx,unsigned id){
 }
 static void video(const void *data,unsigned w,unsigned h,size_t pitch){
     if(!data || !w || !h)return;
+    display_height=h;
     if(!active++)fprintf(stderr,"Video %ux%u format %d pitch %zu\n",w,h,format,pitch);
     if(format!=RETRO_PIXEL_FORMAT_XRGB8888 || data==RETRO_HW_FRAME_BUFFER_VALID)abort();
     for(unsigned y=0;y<240;y++){
@@ -84,11 +110,12 @@ int main(int argc,char **argv){
     fprintf(stderr,"Timing %.2f %.2f\n",av.timing.fps,av.timing.sample_rate);
     uint32_t request[2];
     while(fread(request,4,2,stdin)==2){
-        pad=request[0];nw=na=0;
+        pad=request[0];nw=na=used=nchunks=samples=0;
         if(!request[1]||request[1]>8)return 6;
         for(unsigned i=0;i<request[1];i++){retro_run();total++;}
-        uint32_t header[]={total,nw,target,na,pad,active};
-        fwrite(header,4,6,out);fwrite(words,4,nw,out);fwrite(pixels,2,320*240,out);fwrite(audio,2,na,out);
+        uint32_t header[]={total,nw,target,na,pad,active,used,nchunks,samples,display,display_height};
+        fwrite(header,4,11,out);fwrite(words,4,nw,out);fwrite(pixels,2,320*240,out);fwrite(audio,2,na,out);
+        fwrite(records,4,used,out);fwrite(chunks,4,nchunks,out);fwrite(stereo,4,samples,out);
         if(fflush(out))break;
     }
     retro_unload_game();retro_deinit();free(rom);

@@ -104,3 +104,55 @@ test('moving texture uses previous surface and repairs one changed texel', () =>
     assert.equal(r.modes.rectangles,1);
   }
 });
+
+import { Projector } from './project.mjs';
+
+function face(){
+  const args=new Uint32Array(24);
+  args.set([0xca800040,0,16<<16,-65536,0,0,16<<16,0]);
+  args[8]=0;args[10]=4<<16;args[16]=4;
+  return {address:0,w:2,h:2,sl:0,tl:0,flags:0,primitive:0xffffff,fog:0,args,
+    texture:Uint16Array.of(32799,33760,64512,65535)};
+}
+test('real edit path persists texture and geometry across discarded trials',()=>{
+  const a=new Projector(),p=face(),s={w:16,h:16,b:new Uint16Array(256)};
+  assert.equal(a.trial(s,[p],0).stats.uploads,4);
+  const trial=a.trial(s,[p],0);
+  assert.equal(trial.stats.uploads,4);
+  assert.ok(trial.stats.fragments);
+  trial.commit();
+  const next=a.trial(s,[p],0);
+  assert.equal(next.stats.hits,1);
+  assert.equal(next.stats.reused,1);
+  assert.equal(next.edit.commands.length,1);
+  p.texture[2]=0;
+  assert.equal(a.trial(s,[p],0).stats.uploads,4);
+});
+test('stereo DMA boundaries, pan, slot ranges and invalid timeline',()=>{
+  const s=new N64Stream(2,2,{rate:32040,stereo:true}),e=new Engine(s.setup);
+  const stereo=Int16Array.from({length:1024},(_,i)=>i%2?-4096:2048);
+  const f={pixels:new Uint16Array(4),stereo,dma:Uint32Array.of(142,370)};
+  for(let j=0;j<2;j++){
+    const {packet,audioEvents}=s.frame(f);
+    const {samples}=e.frame(packet);
+    assert.equal(audioEvents,20);
+    assert.equal(samples.length,1024);
+    for(const i of [16,141,142,400]){
+      assert.equal(samples[2*i],2048);
+      assert.equal(samples[2*i+1],-4096);
+    }
+  }
+  assert.throws(()=>s.frame({...f,dma:Uint32Array.of(1)}),/DMA length/);
+});
+
+test('profile sends a losing prediction, adaptive mode keeps the exact surface',()=>{
+  const p=face();
+  const pixels=new Uint16Array(256).fill(0xf801);
+  for(const profile of [true,false]){
+    const s=new N64Stream(16,16,{mesh:true,live:true,profile,measure:false});
+    const e=new Engine(s.setup);
+    const r=s.frame({pixels,primitives:[p]});
+    assert.equal(!!r.meshStats,profile);
+    assert.ok(e.frame(r.packet).picture.every(v=>v===0xff0000));
+  }
+});

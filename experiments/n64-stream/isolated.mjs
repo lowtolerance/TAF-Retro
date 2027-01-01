@@ -11,15 +11,19 @@ import { Core } from './core.mjs';
 import { Controls } from './controls.mjs';
 
 const user = { id:1, handle:'RbiTest', pass_hash:await hashPassword(readFileSync('pass','utf8').trim()) };
-const db = { userByHandle:h=>h===user.handle ? user : undefined };
+const profileUser = { ...user, id:2, handle:'RbiProfile' };
+const db = { userByHandle:h=>[user,profileUser].find(u=>u.handle===h) };
 const peer = process.env.TEST_PEER;
 if(!peer)throw Error('TEST_PEER required');
 let busy=false;
 const server=startSshTransport({host:'0.0.0.0',port: Number(process.env.TEST_PORT), hostKeyPath:'testkey',db},async(t,login)=>{
-  if (busy || t.remote!==peer || login?.(db)!==user) return t.close();
+  const account=login?.(db);
+  if (busy || t.remote!==peer || ![user,profileUser].includes(account)) return t.close();
+  const profile=account===profileUser;
   busy=true;
   const controls=new Controls();
   let outstanding=0, pending='';
+  let mesh=false;
   let input='',acked=false,ready=false,failed=false;
   t.on('data',buf=>{
     controls.input(buf);
@@ -29,6 +33,7 @@ const server=startSshTransport({host:'0.0.0.0',port: Number(process.env.TEST_POR
     outstanding=Math.max(0,outstanding-replies.length);
     input=(input+buf.toString('latin1')).slice(-2048);
     ready ||= /\x1bP>\|[ -~]* RBI1[ -~]*\x1b\\/.test(input);
+    mesh ||= /\x1bP>\|[ -~]* RBI1 MESH1[ -~]*\x1b\\/.test(input);
     acked ||= input.includes('\x1b_RBI1;A;1;0\x1b\\');
     failed ||= input.includes('\x1b_RBI1;N;');
   });
@@ -38,13 +43,15 @@ const server=startSshTransport({host:'0.0.0.0',port: Number(process.env.TEST_POR
       t.once('close',finish);t.once('drain',finish);
     });
   }
-  const stats={ticks:0,frames:0,copies:0,commands:0,predicted:0,shapes:0,audio:0,bytes:0,changes:0};
+  const stats={profile,meshFrames:0,meshTrials:0,repairRawBytes:0,meshRawBytes:0,dma:0,events:0,ticks:0,frames:0,copies:0,commands:0,predicted:0,shapes:0,audio:0,bytes:0,changes:0};
   let core;
   try{
     await send('\x1b[2JNightline N64 test\r\n'+terminal.probe);
     for(let i=0;!ready && i<150 && !t.closed;i++)await delay(20);
     if(!ready)throw Error('no advertisement');
-    const stream=new N64Stream(320,240,{rate:32040,live:true});
+    if(profile&&!mesh)throw Error('MESH1 required for profiling');
+    stats.mesh=mesh;
+    const stream=new N64Stream(320,240,{rate:32040,live:true,mesh,stereo:true,profile,measure:false});
     await send('\x1b[>11u'+terminal.setup(stream.setup,[],1));
     for(let i=0;!acked && i<150 && !t.closed;i++)await delay(20);
     if(!acked)throw Error('no setup receipt');
@@ -66,12 +73,21 @@ const server=startSshTransport({host:'0.0.0.0',port: Number(process.env.TEST_POR
       stats.ticks=f.frame;
       if(t.closed)break;
       const r=stream.frame(f);
+      stats.meshTrials+=Number(r.trialMesh);
+      stats.repairRawBytes+=r.rawPaint;
+      stats.meshRawBytes+=r.rawMesh;
       stats.commands+=f.words.length;
       stats.copies+=r.copies;
       for(const [k,v] of Object.entries(r.modes)) stats[k]=(stats[k]??0)+v;
       stats.predicted+=r.predicted;
       stats.shapes+=Number(r.usedShapes);
-      stats.audio+=f.pcm.length;
+      stats.audio+=f.stereo.length/2;
+      stats.dma+=f.dma.length;
+      stats.events+=r.audioEvents;
+      if(r.meshStats){
+        stats.meshFrames++;
+        for(const [k,v] of Object.entries(r.meshStats))stats[k]=(stats[k]??0)+v;
+      }
       for(let i=0;i<f.pixels.length;i++){
         const p=f.pixels[i], red=p>>11, green=p>>6&31, blue=p>>1&31;
         bgra[4*i]=(blue<<3)|(blue>>2);
