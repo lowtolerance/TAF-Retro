@@ -7,6 +7,7 @@
 #include <stdarg.h>
 #include <sys/prctl.h>
 #include <signal.h>
+#include "ownership.inc"
 static uint32_t words[1048576], nw, target, pad, total, active;
 static uint16_t pixels[320*240];
 static int16_t audio[65536];
@@ -20,6 +21,7 @@ int mesh_room(void){return used+1100<=65536;}
 void mesh_record(const uint32_t *h,const uint32_t *p,const uint16_t *tex) {
     unsigned n=h[8], count=h[1]*h[2];
     if(n>44 || count>2048 || !mesh_room())return;
+    if(trace_writes)current=++serial;
     memcpy(records+used,h,36);used+=9;
     memcpy(records+used,p,n*4);used+=n;
     records[used+count/2]=0;
@@ -81,6 +83,7 @@ static void video(const void *data,unsigned w,unsigned h,size_t pitch){
     for(unsigned y=0;y<240;y++){
         const uint32_t *row=(const void*)((const char*)data+(y*h/240)*pitch);
         for(unsigned x=0;x<320;x++){
+            if(trace_writes)owners[y*320+x]=w==320 && h<=512 ? vi_tags[(y*h/240)*320+x] : 0;
             unsigned c=row[x*w/320];
             pixels[y*320+x]=((c>>8)&0xf800)|((c>>5)&0x7c0)|((c>>2)&62)|1;
         }
@@ -93,7 +96,10 @@ static size_t batch(const int16_t *a,size_t n){
 }
 static void sample(int16_t l,int16_t r){int16_t a[]={l,r};batch(a,1);}
 int main(int argc,char **argv){
-    if(argc!=2)return 1;
+    if(argc==3 && !strcmp(argv[2],"--audit")){
+        trace_writes=calloc(4194304,sizeof *trace_writes);
+        if(!trace_writes)return 1;
+    }else if(argc!=2)return 1;
     prctl(PR_SET_PDEATHSIG,SIGTERM);
     FILE *out=fdopen(dup(1),"wb");dup2(2,1);
     FILE *file=fopen(argv[1],"rb");if(!file)return 2;
@@ -110,12 +116,18 @@ int main(int argc,char **argv){
     fprintf(stderr,"Timing %.2f %.2f\n",av.timing.fps,av.timing.sample_rate);
     uint32_t request[2];
     while(fread(request,4,2,stdin)==2){
+        first=serial+1;
         pad=request[0];nw=na=used=nchunks=samples=0;
         if(!request[1]||request[1]>8)return 6;
         for(unsigned i=0;i<request[1];i++){retro_run();total++;}
-        uint32_t header[]={total,nw,target,na,pad,active,used,nchunks,samples,display,display_height};
+        uint32_t header[]={total,nw,target,na,pad,active,used,nchunks,samples,display,display_height|(vi_gamma<<31)};
         fwrite(header,4,11,out);fwrite(words,4,nw,out);fwrite(pixels,2,320*240,out);fwrite(audio,2,na,out);
         fwrite(records,4,used,out);fwrite(chunks,4,nchunks,out);fwrite(stereo,4,samples,out);
+        if(trace_writes){
+            uint32_t info[]={first,serial,vi_gamma};
+            fwrite(info,4,3,out);
+            fwrite(owners,4,320*240,out);
+        }
         if(fflush(out))break;
     }
     retro_unload_game();retro_deinit();free(rom);

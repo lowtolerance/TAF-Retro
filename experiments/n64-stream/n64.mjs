@@ -1,33 +1,31 @@
 import { TextureCache } from './textures.mjs';
 import { spans } from './spans.mjs';
 // Host-side prediction only. The final RGBA5551 scanout is authoritative.
-import { Encoder, ShapeCoder, Shapes, quantize, repaint } from '@lowtolerance/rbi';
-import { Projector } from './project.mjs';
+import { Encoder, encodeRgb15, ShapeCoder, Shapes, quantize, repaint } from '@lowtolerance/rbi';
+import { Projector, triangleEdges } from './project.mjs';
 import { DmaVoices, SampleBank } from './audio.mjs';
 import { Out } from '@lowtolerance/rbi/wire';
 
 const expand = x => (x << 3) | (x >> 2);
 const rgb = p => (expand(p & 31) << 16) | (expand(p >> 5 & 31) << 8) | expand(p >> 10);
 const pack = p => (p >>> 11) | ((p >>> 1) & 992) | ((p & 62) << 9);
-const sign14 = x => x << 18 >> 18;
-const edge = x => (x << 4 >> 4) / 65536;
 const power = n => 2 ** Math.ceil(Math.log2(n));
 
 // Reconstruct screen vertices from the two short edges and the long edge.
 // Coverage, depth, blending, textures and the combiner remain emulator work.
 function triangle(words, i, op, color) {
-  const top = sign14(words[i+1]) / 4, mid = sign14(words[i+1] >>> 16) / 4;
-  const end = sign14(words[i]) / 4;
-  if (end <= top || mid < top || end < mid) return;
-  const x = edge(words[i+4]), slope = edge(words[i+5]);
-  const xy = [x, top, edge(words[i+2]), mid, x + slope * (end - Math.floor(top)), end].map(Math.round);
+  const edges = triangleEdges(words, i);
+  if (!edges) return;
+  const { top, mid, end, x, slope, row, topX, midX, endX } = edges;
+  const corners = [topX, top, midX, mid, endX, end];
+  const xy = corners.map(Math.round);
   if (xy.some(v => v < -1024 || v > 1023)) return;
   const l = [3], rest = [];
   if (op & 4) {
     l.push(...Array(12).fill(0), 1);
     // Shade coefficients split the upper and lower halves of RGBA across words.
     for (let v = 0; v < 6; v += 2) {
-      const dy = xy[v+1] - Math.floor(top), dx = xy[v] - x - slope * dy;
+      const dy = corners[v+1] - row, dx = corners[v] - x - slope * dy;
       for (let c = 0; c < 3; c++) {
         const coeff = offset => {
           const j = i + 8 + offset + (c >> 1), shift = c & 1 ? 0 : 16;
@@ -119,12 +117,13 @@ function predict(words, state, width, height, origin) {
 }
 
 export class N64Stream {
-  constructor(width = 320, height = 240, { rate, live = false, mesh=false, stereo=false, profile=false, measure=true } = {}) {
+  constructor(width = 320, height = 240, { rate, live = false, mesh=false, rgb15=false, stereo=false, profile=false, measure=true } = {}) {
     if (![width, height].every(n => Number.isInteger(n) && n > 0 && n <= 1024)) throw RangeError('Bad dimensions');
     const w = power(width), h = power(height);
     this.setup = { size: [width,height], surfaces: [[w,h]], colors: Array.from({ length: 32768 }, (_,i) => rgb(i)) };
     this.surface = { w, h, b: new Uint16Array(w*h) };
     this.state = { clip: [0,0,width,height], primitive: 0, fill: 0 };
+    if (rgb15 && w*h<=262144) this.setup.rgb15=1;
     if (mesh) {
       this.setup.mesh=1;
       this.projector=new Projector();
@@ -143,7 +142,7 @@ export class N64Stream {
     this.list = quantize([['sheet',0,-1,0,height,0,0,256,0,0,256,1,-1,0,0,0]], 1, width, height);
   }
 
-  frame({ words = new Uint32Array(), origin = 0, pixels, primitives=[], displayHeight=240, offset=0, dma, stereo, pcm = new Int16Array() }) {
+  frame({ words = new Uint32Array(), origin = 0, pixels, primitives=[], displayHeight=240, offset=0, gamma=false, dma, stereo, pcm = new Int16Array() }) {
     const [width,height] = this.setup.size;
     if (!(words instanceof Uint32Array) || words.length > 1048576 ||
         !(pixels instanceof Uint16Array) || pixels.length !== width * height ||
@@ -185,9 +184,22 @@ export class N64Stream {
         selected=candidate;
       }
     }
+    // RGB15 starts at the last committed surface, including its padding.
+    // Reject trials against the same prior dictionary, including audio.
+    let rgb15Bytes=0;
+    if (this.setup.rgb15 && !this.profile && selected===direct &&
+        direct[0] && direct[0].colors.length>=256) {
+      const data=encodeRgb15(s.b,want,s.w,s.h);
+      const candidate=[{k:'rgb15',at:0,data}];
+      baseline ??= encode(direct).length;
+      if (encode(candidate).length<baseline) {
+        selected=candidate;
+        rgb15Bytes=data.length;
+      }
+    }
     let meshStats,trialMesh=false;
     if(this.projector && selected===direct && direct[0] && primitives.length) {
-      const proposal=this.projector.trial(s,primitives,primitives[0].address,4096,displayHeight,offset);
+      const proposal=this.projector.trial(s,primitives,primitives[0].address,65536,displayHeight,offset,want,gamma);
       if(proposal){
         trialMesh=true;
         const {edit,temp,stats}=proposal;
@@ -217,6 +229,6 @@ export class N64Stream {
     this.state = state;
     const rawPaint=selected.reduce((n,e)=>n+(e?.colors?.byteLength??0),0);
     const rawMesh=selected[0]?.k==='mesh'?selected[0].commands.reduce((n,c)=>n+4*c.length,0):0;
-    return { packet, meshStats, trialMesh, rawPaint, rawMesh, audioEvents:sound?.notes.events.length??0, baseline: baseline ?? packet.length, predicted: shapes.length, skipped, mismatches, usedShapes: selected[0]?.k === "shapes", copies, modes };
+    return { packet, rgb15Bytes, meshStats, trialMesh, rawPaint, rawMesh, audioEvents:sound?.notes.events.length??0, baseline: baseline ?? packet.length, predicted: shapes.length, skipped, mismatches, usedShapes: selected[0]?.k === "shapes", copies, modes };
   }
 }

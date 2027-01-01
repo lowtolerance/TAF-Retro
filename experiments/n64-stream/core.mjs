@@ -2,8 +2,9 @@ import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 
 export class Core {
-  constructor(rom, executable='./tap') {
-    this.child=spawn(executable,[rom],{stdio:['pipe','pipe','inherit']});
+  constructor(rom, executable='./tap', audit=false) {
+    this.audit=audit;
+    this.child=spawn(executable,audit?[rom,'--audit']:[rom],{stdio:['pipe','pipe','inherit']});
     this.child.on('error',err=>{ this.error=err; });
     this.child.stdin.on('error',()=>this.close());
     this.chunks=this.child.stdout[Symbol.asyncIterator]();
@@ -29,7 +30,8 @@ export class Core {
     req.writeUInt32LE(ticks,4);
     if(!this.child.stdin.write(req))await once(this.child.stdin,'drain');
     const h=await this.read(44);
-    const [frame,n,origin,count,pad,video,used,nchunks,samples,display,displayHeight]=Array.from({length:11},(_,i)=>h.readUInt32LE(i*4));
+    const [frame,n,origin,count,pad,video,used,nchunks,samples,display,heightFlags]=Array.from({length:11},(_,i)=>h.readUInt32LE(i*4));
+    const displayHeight=heightFlags&0x7fffffff, gamma=heightFlags>>>31;
     if(n>1048576 || count>16384 || used>65536 || nchunks>2048 || samples>32768)throw RangeError('Core header');
     const body=await this.read(4*n+153600+2*count);
     const words=new Uint32Array(body.buffer,body.byteOffset,n);
@@ -51,6 +53,14 @@ export class Core {
     const dma=data.subarray(used,used+nchunks);
     if (dma.reduce((a,b)=>a+b,0)!==samples)throw Error('Invalid AI DMA');
     const stereo=new Int16Array(data.buffer,data.byteOffset+4*(used+nchunks),samples*2);
+    let evidence;
+    if(this.audit){
+      const data=await this.read(12+320*240*4);
+      const first=data.readUInt32LE(0),last=data.readUInt32LE(4);
+      if(last+1-first!==primitives.length)throw Error('Audit record count');
+      primitives.forEach((p,i)=>p.tag=first+i);
+      evidence={gamma:data.readUInt32LE(8),owners:new Uint32Array(data.buffer,data.byteOffset+12,320*240)};
+    }
     // Presentation can trail the draw target by several interrupts.
     // Keep bounded snapshots and align projected triangles to VI scanout.
     this.buffers ??= new Map();
@@ -65,7 +75,7 @@ export class Core {
       if(delta>=0 && delta<640*12 && delta%640===0){presented=batch;offset=delta/640;break;}
     }
     return {frame,origin,pad,video,words,pixels,pcm,primitives:presented,dma,stereo,
-      display,displayHeight,offset};
+      display,displayHeight,offset,gamma,evidence};
   }
   close(){ this.child.stdin.destroy();this.child.kill(); }
 }

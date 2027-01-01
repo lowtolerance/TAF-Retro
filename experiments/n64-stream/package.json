@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "engines": {"node": ">=24"},
-  "scripts": {"test": "node --test n64.test.mjs"},
+  "scripts": {"test": "node --test *.test.mjs"},
   "dependencies": {
-    "@lowtolerance/rbi": "git+https://github.com/lowtolerance/RBI.git#2c405e1980e3c6a5414caa390e8bb0ac87a27193"
+    "@lowtolerance/rbi": "git+https://github.com/lowtolerance/RBI.git#95286df9f5fdd9d281be50493437685817629c34"
   }
 }

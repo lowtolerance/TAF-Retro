@@ -1,6 +1,7 @@
 /* Insert inside Angrylion's rdp_cmd, after command decode, before dispatch.
  * Read-only capture. Only worker zero, only synchronous software rendering.
  * Submit raw commands and decoded TMEM, never addresses as client data. */
+if (wid == 0) { extern void rbi_begin(void); rbi_begin(); }
 if (wid == 0 && cmd_id >= 8 && cmd_id <= 15 && (cmd_id & 2) &&
     state[wid].fb_width == 320) {
     extern int mesh_room(void);

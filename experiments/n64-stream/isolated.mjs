@@ -23,7 +23,7 @@ const server=startSshTransport({host:'0.0.0.0',port: Number(process.env.TEST_POR
   busy=true;
   const controls=new Controls();
   let outstanding=0, pending='';
-  let mesh=false;
+  let mesh=false,rgb15=false;
   let input='',acked=false,ready=false,failed=false;
   t.on('data',buf=>{
     controls.input(buf);
@@ -34,6 +34,8 @@ const server=startSshTransport({host:'0.0.0.0',port: Number(process.env.TEST_POR
     input=(input+buf.toString('latin1')).slice(-2048);
     ready ||= /\x1bP>\|[ -~]* RBI1[ -~]*\x1b\\/.test(input);
     mesh ||= /\x1bP>\|[ -~]* RBI1 MESH1[ -~]*\x1b\\/.test(input);
+    rgb15 ||= process.env.TEST_RGB15==='1' &&
+      /\x1bP>\|[ -~]* RBI1(?: [!-~]+)* RGB15(?: [!-~]+)*\x1b\\/.test(input);
     acked ||= input.includes('\x1b_RBI1;A;1;0\x1b\\');
     failed ||= input.includes('\x1b_RBI1;N;');
   });
@@ -43,7 +45,7 @@ const server=startSshTransport({host:'0.0.0.0',port: Number(process.env.TEST_POR
       t.once('close',finish);t.once('drain',finish);
     });
   }
-  const stats={profile,meshFrames:0,meshTrials:0,repairRawBytes:0,meshRawBytes:0,dma:0,events:0,ticks:0,frames:0,copies:0,commands:0,predicted:0,shapes:0,audio:0,bytes:0,changes:0};
+  const stats={profile,rgb15Frames:0,meshFrames:0,meshTrials:0,repairRawBytes:0,meshRawBytes:0,dma:0,events:0,ticks:0,frames:0,copies:0,commands:0,predicted:0,shapes:0,audio:0,bytes:0,changes:0};
   let core;
   try{
     await send('\x1b[2JNightline N64 test\r\n'+terminal.probe);
@@ -51,7 +53,8 @@ const server=startSshTransport({host:'0.0.0.0',port: Number(process.env.TEST_POR
     if(!ready)throw Error('no advertisement');
     if(profile&&!mesh)throw Error('MESH1 required for profiling');
     stats.mesh=mesh;
-    const stream=new N64Stream(320,240,{rate:32040,live:true,mesh,stereo:true,profile,measure:false});
+    stats.rgb15=rgb15&&!profile;
+    const stream=new N64Stream(320,240,{rate:32040,live:true,mesh,rgb15:stats.rgb15,stereo:true,profile,measure:false});
     await send('\x1b[>11u'+terminal.setup(stream.setup,[],1));
     for(let i=0;!acked && i<150 && !t.closed;i++)await delay(20);
     if(!acked)throw Error('no setup receipt');
@@ -73,6 +76,7 @@ const server=startSshTransport({host:'0.0.0.0',port: Number(process.env.TEST_POR
       stats.ticks=f.frame;
       if(t.closed)break;
       const r=stream.frame(f);
+      stats.rgb15Frames+=Number(r.rgb15Bytes>0);
       stats.meshTrials+=Number(r.trialMesh);
       stats.repairRawBytes+=r.rawPaint;
       stats.meshRawBytes+=r.rawMesh;

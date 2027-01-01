@@ -14,7 +14,10 @@ for(let i=0;i<300;i++){
   const args=new Uint32Array(24);
   args.set([0xca800040,0,(16+i%200)<<16,-65536,(i%200)<<16,0,(16+i%200)<<16,0]);
   args[10]=4<<16;args[16]=4;
-  const texture=Uint16Array.of(32799,33760,64512,65535);
+  // The admission probe now rejects entirely unrelated triangles. Give it
+  // a moving area that matches the current color and still needs repairs.
+  const texture=new Uint16Array(4).fill(i%2?32799:33760);
+  for(let y=0;y<16;y++)pixels.fill(i%2?0xf801:0x07c1,y*320+i%200,y*320+i%200+16);
   const f={pixels,primitives:[{address:0,w:2,h:2,sl:0,tl:0,flags:0,primitive:0xffffff,fog:0,args,texture}],dma:Uint32Array.of(140,392),stereo:Int16Array.from({length:1064},(_,j)=>j*17-i)};
   const {packet,meshStats}=s.frame(f);
   assert.ok(meshStats);

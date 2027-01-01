@@ -5,9 +5,23 @@ door. It requires an existing authorized ROM and a compatible Relay client.
 Nothing here registers a game with the regular Retro shelf or starts a service
 on install. No ROM, save, private board files, media or credentials are included.
 
+## After N14
+
+Read [the prediction audit and Windows results](PREDICTION.md). Use the
+[pinned generic engine](https://github.com/lowtolerance/RBI/tree/95286df9f5fdd9d281be50493437685817629c34)
+and [Windows client](https://github.com/lowtolerance/Relay/tree/52f601571c0d03f6f1b590d7d81879efb79a1ead).
+Rebuild the tap together with core.mjs. The private height word reserves
+its high bit for gamma. Set TEST_RGB15=1 on the isolated SSH host to
+allow RGB15 in adaptive mode when the terminal also advertises it.
+Profiling still exercises the mesh independently. Other terminals retain
+the existing edit set. The current selection probes projected faces against
+the displayed result and may discard every candidate.
+
 ## N8 through N14
 
-Use the [RBI MESH1 revision](https://github.com/lowtolerance/RBI/tree/2c405e1980e3c6a5414caa390e8bb0ac87a27193)
+The historical N14 run used the versions below.
+
+See the [RBI MESH1 revision](https://github.com/lowtolerance/RBI/tree/2c405e1980e3c6a5414caa390e8bb0ac87a27193)
 and [matching Relay](https://github.com/lowtolerance/Relay/tree/d3151be07d55ede8c22695551f6764e70aa16db8).
 The client is generic. Only this host directory interprets console data.
 
@@ -50,7 +64,7 @@ per session. The frontend pipes are private little-endian binary streams.
 Use Node 24 and the MESH1 dependency pinned in this directory's package.json.
 From this directory run
 
-    node --test n64.test.mjs
+    node --test *.test.mjs
     node check.mjs
     node check.mjs capture.bin 320 240
 
@@ -86,7 +100,7 @@ non-mesh path. Run node trace.mjs game.z64 for a separate offline test
 that prices both encodings, verifies every pixel and checks stereo output. The SSH harness launches the emulator directly after a
 successful login and RBI negotiation. The normal menus are bypassed.
 
-Pin the independent test key in the Relay experimental/rbi-mesh1 test
+Pin the independent test key in the Relay experimental/rbi-rgb15 test
 client. Run from a fresh empty profile as described in its tests/RBI-INTERNET.md.
 Run python3 analyze.py PROFILE_DIRECTORY on a single session. Use a fresh
 session after loss, rejection or reset. Remove the temporary rule, processes,
@@ -100,7 +114,7 @@ while the key is held. Monitor latency and acoustic output are unmeasured.
 
 ## Regression commands
 
-Run node --test n64.test.mjs from this directory. The additional command
+Run node --test *.test.mjs from this directory. The additional command
 node bridge-check.mjs /path/to/Relay/rbi/engine.js checks 300 synthetic
 packets in the generated client under Node, comparing both audio and pixels
 to a second reference decoder. Execute this only on a trusted local build.
