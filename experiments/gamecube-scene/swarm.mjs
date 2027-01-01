@@ -28,24 +28,31 @@ export function readShape(r, size) { const exp = r.s(), uvexp = r.s(); if (!size
 export function write(o, list, laws) {
   const births = list.flatMap(q => q.births.map(b => ({ ...b, id: q.id }))), fixes = list.filter(q => q.fixes.length), fresh = [];
   const number = l => { let n = laws.known.get(l.key); if (n === undefined) { n = laws.next++ % LAWS; for (const [k, v] of laws.known) if (v === n) laws.known.delete(k); laws.known.set(l.key, n); fresh.push([n, l]); } return n; };
-  const all = new Set([...births, ...fixes.flatMap(q => q.fixes.filter(f => f.what & 4))].map(q => q.law.key)); if (all.size > LAWS) throw Error('Too many laws at once');
-  for (const b of births) b.n = number(b.law); for (const q of fixes) for (const f of q.fixes) if (f.what & 4) f.n = number(f.law);
+  const all = new Set([...births, ...fixes.flatMap(q => q.fixes.filter(f => f.what & 4))].flatMap(q => (q.laws ?? [q.law]).map(l => l.key))); if (all.size > LAWS) throw Error('Too many laws at once');
+  for (const b of births) if (b.burst) b.ns = b.laws.map(number); else b.n = number(b.law); for (const q of fixes) for (const f of q.fixes) if (f.what & 4) f.n = number(f.law);
   o.u(fresh.length); for (const [n, l] of fresh) { o.u(n); l.grow.forEach(v => o.s(v)); l.pull.forEach(v => o.s(v)); o.u(l.colors.length); for (const [c, k] of l.colors) { o.word(c); o.u(k); } }
   o.u(fixes.length);
   for (const q of fixes) { const F = q.fixes.sort((a, b) => a.slot - b.slot); o.u(q.id); o.u(F.length); let last = -1; for (const f of F) { o.u(f.slot - last - 1); last = f.slot; } for (const f of F) o.u(f.what); for (let c = 0; c < 3; c++) for (const f of F) if (f.what & 1) o.s(f.move[c]); for (let c = 0; c < 3; c++) for (const f of F) if (f.what & 2) o.s(f.turn[c]); for (const f of F) if (f.what & 4) { o.u(f.n); o.u(f.age); } }
   o.u(births.length);
   for (const b of births) {
+    if (b.burst) { o.u(b.id); o.u(b.ns[0]); o.u(2); o.word(b.seed); o.u(b.count); o.u(b.ns.length - 1); b.ns.slice(1).forEach(v => o.u(v)); b.at.forEach(v => o.s(v)); b.wide.forEach(v => o.u(v)); b.v.forEach(v => o.s(v)); b.fast.forEach(v => o.u(v)); continue; }
     const [p, v] = b.coarse, D = b.dots, mid = [0, 1, 2].map(c => (b.exact ? 0 : Math.round(D.reduce((a, d) => a + d.at[c], 0) / D.length / 2 ** p))); o.u(b.id); o.u(b.n); o.u(b.exact ? 1 : 0); o.u(p); o.u(v); mid.forEach(x => o.s(x)); o.u(D.length); let last = -1;
     for (const d of D) { o.u(d.slot - last - 1); last = d.slot; } for (const d of D) o.u(d.age); for (let c = 0; c < 3; c++) for (const d of D) o.s(Math.round(d.at[c] / 2 ** p) - mid[c]); for (let c = 0; c < 3; c++) for (const d of D) o.s(Math.round(d.v[c] / 2 ** v));
   }
 }
+// A burst: many dots at once, each with a place, a speed and a law picked by chance. Both ends draw the same lots, and newcomers take the lowest free places.
+export function burst(s, b) {
+  if (b.count > s.size - s.count) throw Error('No room for a burst'); let x = b.seed, i = 0; const lot = n => { x = (Math.imul(x, 1664525) + 1013904223) >>> 0; return Math.floor((x >>> 16) * n / 65536); };
+  for (let n = b.count; n--;) { while (s.live[i]) i++; const l = b.laws[lot(b.laws.length)], p = [0, 1, 2].map(c => b.at[c] + lot(2 * b.wide[c] + 1) - b.wide[c]), v = [0, 1, 2].map(c => b.v[c] + lot(2 * b.fast[c] + 1) - b.fast[c]); s.put(i++, l, 0, p, v); }
+}
 // What a birth puts where, after rounding. The server uses this too. exact: places are in 256ths of a unit.
-export function bear(s, b) { const [p, v] = b.coarse; for (const d of b.dots) { if (b.exact) { s.put(d.slot, b.law, d.age, d.at.map(x => x / 256), d.v); } else s.put(d.slot, b.law, d.age, d.at.map(x => Math.round(x / 2 ** p) * 2 ** p), d.v.map(x => Math.round(x / 2 ** v) * 2 ** v)); } }
+export function bear(s, b) { if (b.burst) { burst(s, b); return; } const [p, v] = b.coarse; for (const d of b.dots) { if (b.exact) { s.put(d.slot, b.law, d.age, d.at.map(x => x / 256), d.v); } else s.put(d.slot, b.law, d.age, d.at.map(x => Math.round(x / 2 ** p) * 2 ** p), d.v.map(x => Math.round(x / 2 ** v) * 2 ** v)); } }
 export function mend(s, f) { if (!s.live[f.slot]) throw Error('Mends a dot that is not there'); if (f.what & 8) { s.end(f.slot); return; } for (let c = 0, k = f.slot * 3; c < 3; c++, k++) { if (f.what & 1) s.at[k] += f.move[c] * 256; if (f.what & 2) s.speed[k] = hold(s.speed[k] + f.turn[c]); } if (f.what & 4) { s.law[f.slot] = f.law; s.age[f.slot] = f.age; } s.settle(f.slot); }
 export function read(r, meshes, laws) {
   const swarm = id => { const m = meshes.get(id); if (!m?.swarm) throw Error('Not a swarm'); return m.swarm; }, named = n => { if (!laws[n]) throw Error('No such law'); return laws[n]; }, many = (n, f) => Array.from({ length: n }, f);
   for (let n = r.u(); n--;) { const q = r.u(); laws[q] = law(many(3, () => r.s()), many(3, () => r.s()), many(r.u(), () => [((r.b[r.i++] << 24) | (r.b[r.i++] << 16) | (r.b[r.i++] << 8) | r.b[r.i++]) >>> 0, r.u()])); }
   const slots = (n, s) => { let last = -1; return many(n, () => { last += r.u() + 1; if (last >= s.size) throw Error('No such place'); return last; }); };
   for (let n = r.u(); n--;) { const s = swarm(r.u()), k = r.u(), F = slots(k, s).map(slot => ({ slot, move: [], turn: [] })); for (const f of F) f.what = r.u(); for (let c = 0; c < 3; c++) for (const f of F) if (f.what & 1) f.move[c] = r.s(); for (let c = 0; c < 3; c++) for (const f of F) if (f.what & 2) f.turn[c] = r.s(); for (const f of F) if (f.what & 4) { f.law = named(r.u()); f.age = r.u(); } for (const f of F) mend(s, f); }
-  for (let n = r.u(); n--;) { const s = swarm(r.u()), l = named(r.u()), exact = !!r.u(), coarse = [r.u(), r.u()], mid = many(3, () => r.s()), k = r.u(), dots = slots(k, s).map(slot => ({ slot, at: [], v: [] })); for (const d of dots) d.age = r.u(); for (let c = 0; c < 3; c++) for (const d of dots) d.at[c] = (r.s() + mid[c]) * 2 ** coarse[0]; for (let c = 0; c < 3; c++) for (const d of dots) d.v[c] = r.s() * 2 ** coarse[1]; bear(s, { law: l, coarse, dots, exact }); }
+  for (let n = r.u(); n--;) { const s = swarm(r.u()), l = named(r.u()), kind = r.u(); if (kind === 2) { const seed = ((r.b[r.i++] << 24) | (r.b[r.i++] << 16) | (r.b[r.i++] << 8) | r.b[r.i++]) >>> 0, count = r.u(), laws = [l, ...many(r.u(), () => named(r.u()))]; burst(s, { seed, count, laws, at: many(3, () => r.s()), wide: many(3, () => r.u()), v: many(3, () => r.s()), fast: many(3, () => r.u()) }); continue; }
+    const exact = !!kind, coarse = [r.u(), r.u()], mid = many(3, () => r.s()), k = r.u(), dots = slots(k, s).map(slot => ({ slot, at: [], v: [] })); for (const d of dots) d.age = r.u(); for (let c = 0; c < 3; c++) for (const d of dots) d.at[c] = (r.s() + mid[c]) * 2 ** coarse[0]; for (let c = 0; c < 3; c++) for (const d of dots) d.v[c] = r.s() * 2 ** coarse[1]; bear(s, { law: l, coarse, dots, exact }); }
 }

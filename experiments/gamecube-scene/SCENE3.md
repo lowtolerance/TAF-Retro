@@ -52,7 +52,11 @@ A client that also advertises `SWARM1` takes the two additions marked with it: m
 | --- | --- |
 | Laws | A count, then each: u number below 4,096, three s grow, three s pull, and a u count up to 64 of colors, each a word and u steps. 0 steps means for good, and only the last may say so. Dots keep the law they were given if its number is used again |
 | Corrections | A count, then each: u model, u how many dots, then one list after another: places in the swarm as u gaps, u what (1 move, 2 change speed, 4 new law, 8 end), moves as s in units with all x first, speeds as s, and for each new law u number and u age |
-| Births | A count, then each: u model, u law, u exact, u power of two for places and one for speeds, three s for a middle, and u how many dots. Then lists: places in the swarm as u gaps, u ages, offsets from the middle as s with all x first, and speeds as s. With exact set, places count in 256ths of a unit |
+| Births | A count, then each: u model, u law, u exact, u power of two for places and one for speeds, three s for a middle, and u how many dots. Then lists: places in the swarm as u gaps, u ages, offsets from the middle as s with all x first, and speeds as s. With exact 1, places count in 256ths of a unit. **Exact 2 is a burst**, below |
+
+**Burst:** many dots at once, drawn by lot, for explosions and splashes. After u model, u law and u 2 come: word seed, u how many dots, u how many more laws (up to 63) and their numbers, s middle, u reach each way, s speed and u reach of speed, three of each, in units and in 256ths of a unit a step. Nothing else follows.
+
+For every draw, x = x × 1664525 + 1013904223 in 32 bits, starting from the seed, and a lot out of n is floor((x >> 16) × n / 65536). Each dot takes seven lots in turn: its law, then for x, y and z the middle − reach + a lot out of 2 × reach + 1, then its speed in the same way. Its age is 0, and it goes in the lowest free place. Both ends draw the same lots, so they still agree exactly.
 
 To bring in someone who joins late, send the model and then every living dot as an exact birth.
 
