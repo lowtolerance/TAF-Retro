@@ -1,0 +1,383 @@
+diff --git a/yabause/src/libretro/Makefile b/yabause/src/libretro/Makefile
+index 05585d1..e440dca 100644
+--- a/yabause/src/libretro/Makefile
++++ b/yabause/src/libretro/Makefile
+@@ -595,7 +595,7 @@ endif
+ 
+ ifeq ($(FASTMATH), 1)
+ 	ifeq (,$(findstring msvc,$(platform)))
+-		FLAGS += -ffast-math
++		FLAGS += $(if $(SATTAP),,-ffast-math)
+ 	endif
+ endif
+ 
+diff --git a/yabause/src/libretro/Makefile.common b/yabause/src/libretro/Makefile.common
+index 4f34901..69474ac 100644
+--- a/yabause/src/libretro/Makefile.common
++++ b/yabause/src/libretro/Makefile.common
+@@ -232,7 +232,9 @@ else
+ 	OBJECTS_C += $(C68KEXEC_OBJECT)
+ endif
+ 
+-ifeq ($(USE_RGB_565), 1)
++ifeq ($(SATTAP), 1)
++    FLAGS += -DSATTAP=1
++else ifeq ($(USE_RGB_565), 1)
+     FLAGS += -DUSE_16BPP=1 -DUSE_RGB_565=1
+ else
+     FLAGS += -DUSE_16BPP=1 -DUSE_RGB_555=1
+diff --git a/yabause/src/sh2core.c b/yabause/src/sh2core.c
+index 2663ffe..4eacb1f 100644
+--- a/yabause/src/sh2core.c
++++ b/yabause/src/sh2core.c
+@@ -23,6 +23,7 @@
+ */
+ 
+ #include <stdlib.h>
++void sattap_divide(int cpu, long long dividend, int divisor, int quotient);
+ #include "sh2core.h"
+ #include "debug.h"
+ #include "memory.h"
+@@ -1738,6 +1739,7 @@ void FASTCALL OnchipWriteLong(SH2_struct *sh, u32 addr, u32 val)  {
+             {
+                sh->onchip.DVDNTL = quotient;
+                sh->onchip.DVDNTH = remainder;
++               sattap_divide(sh == SSH2, dividend, divisor, quotient);
+             }
+ 
+             sh->onchip.DVDNTUL = sh->onchip.DVDNTL;
+diff --git a/yabause/src/sh2int.c b/yabause/src/sh2int.c
+index c6f9696..b34f17a 100644
+--- a/yabause/src/sh2int.c
++++ b/yabause/src/sh2int.c
+@@ -23,6 +23,7 @@
+     \brief SH2 interpreter interface
+ */
+ 
++void sattap_multiply(int cpu, int a, int b);
+ #include "sh2core.h"
+ #include "sh2int.h"
+ #include "sh2idle.h"
+@@ -779,6 +780,7 @@ static void FASTCALL SH2dmuls(SH2_struct * sh)
+   
+    tempn = (s32)sh->regs.R[n];
+    tempm = (s32)sh->regs.R[m];
++   sattap_multiply(sh == SSH2, tempn, tempm);
+    if (tempn < 0)
+       tempn = 0 - tempn;
+    if (tempm < 0)
+diff --git a/yabause/src/titan/titan.c b/yabause/src/titan/titan.c
+index 75dd13e..41a88c9 100644
+--- a/yabause/src/titan/titan.c
++++ b/yabause/src/titan/titan.c
+@@ -169,7 +169,7 @@ void TitanRenderLinesSimplified(pixel_t * dispbuffer, int start_line, int end_li
+                else
+                {
+                   //otherwise use the back screen pixel
+-                  dispbuffer[i] = TitanFixAlpha(tt_context.backscreen[y].pixel);
++                  dispbuffer[i] = TitanFixAlpha(tt_context.backscreen[layer_pos].pixel);
+                   break;
+                }
+             }
+@@ -373,6 +373,10 @@ finished:
+    return pixel_stack[0].pixel;
+ }
+ 
++/* Tap: what one layer put on the screen, and the tables for the back and line colors. */
++const void *TitanTap(int layer) { return layer < 6 ? (void *)tt_context.vdp2framebuffer[layer] : layer == 6 ? (void *)tt_context.backscreen : (void *)tt_context.linescreen[layer - 6]; }
++int TitanTapMode(void) { return tt_context.blend == TitanBlendPixelsBottom ? 1 : tt_context.blend == TitanBlendPixelsAdd ? 2 : 0; }
++
+ /* public */
+ int TitanInit()
+ {
+diff --git a/yabause/src/vidsoft.c b/yabause/src/vidsoft.c
+index 94bbc7d..9de6702 100644
+--- a/yabause/src/vidsoft.c
++++ b/yabause/src/vidsoft.c
+@@ -196,6 +196,8 @@ typedef struct
+ 
+ //////////////////////////////////////////////////////////////////////////////
+ 
++#include "sat-tap.h"
++
+ static INLINE u32 FASTCALL Vdp2ColorRamGetColor(u32 addr, u8* vdp2_color_ram)
+ {
+    switch(Vdp2Internal.ColorMode)
+@@ -330,6 +332,8 @@ static INLINE u32 FASTCALL DoColorOffset(void *info, u32 pixel)
+ 
+ //////////////////////////////////////////////////////////////////////////////
+ 
++u32 FASTCALL SatTapOffset(vdp2draw_struct *i) { return i->PostPixelFetchCalc == &DoColorOffset ? 0x40000000 | (i->cor & 0x1FF) << 18 | (i->cog & 0x1FF) << 9 | (i->cob & 0x1FF) : 0; }
++
+ static INLINE void ReadVdp2ColorOffset(Vdp2 * regs, vdp2draw_struct *info, int clofmask, int ccmask)
+ {
+    if (regs->CLOFEN & clofmask)
+@@ -819,6 +823,35 @@ void Vdp2GetInterlaceInfo(int * start_line, int * line_increment)
+ 
+ //////////////////////////////////////////////////////////////////////////////
+ 
++
++static u8 FASTCALL GetAlpha(vdp2draw_struct * info, u32 color, u32 dot);
++int PixelIsSpecialPriority(int specialcode, int dot);
++/* Tap: every map square this plane showed, as color numbers. Bit 24 marks a finished color, 0x1000 a hole, 0x2000 one priority higher, 0x4000 never blended. */
++static void TapCells(int id, vdp2draw_struct *info, screeninfo_struct *sinfo, Vdp2 *regs, u8 *ram, u8 *color_ram)
++{
++   int cx, cy, i; unsigned char *seen = sattap_seen[id];
++   vdp2draw_struct keep = *info;
++   for (cy = 0; cy < 512; cy++) for (cx = 0; cx < 512; cx++) {
++      u32 px[64];
++      if (!seen[cy * 512 + cx]) continue;
++      for (i = 0; i < 64; i++) {
++         int x = (cx * 8 + (i & 7)) & sinfo->xmask, y = (cy * 8 + (i >> 3)) & sinfo->ymask; u32 color = 0, dot = 0;
++         if (!info->isbitmap) { sinfo->oldcellcheck = -1; Vdp2MapCalcXY(info, &x, &y, sinfo, regs, ram, 0); }
++         if (!Vdp2FetchPixel(info, x, y, &color, &dot, ram, info->charaddr, info->paladdr, color_ram)) { px[i] = 0x1000; continue; }
++         if (info->colornumber > 2) px[i] = (color & 255) << 16 | (color & 0xFF00) | (color >> 16 & 255) | 0x1000000;
++         else if (info->colornumber == 2) px[i] = (info->coloroffset + dot) & 0x7FF;
++         else px[i] = (info->coloroffset + (info->paladdr | (dot & (info->colornumber ? 0xFF : 0xF)))) & 0x7FF;
++         if (Vdp2Internal.ColorMode == 2 && info->colornumber < 3) px[i] &= 0x3FF;
++         if (info->specialprimode == 1 ? info->specialfunction & 1 : info->specialprimode == 2 && (info->specialfunction & 1) && PixelIsSpecialPriority(info->specialcode, dot)) px[i] |= 0x2000;
++         if (info->specialcolormode && GetAlpha(info, color, dot) == 0x3F) px[i] |= 0x4000;
++      }
++      sattap_cell(id, cx, cy, px);
++   }
++   *info = keep;
++}
++
++//////////////////////////////////////////////////////////////////////////////
++
+ static void FASTCALL Vdp2DrawScroll(vdp2draw_struct *info, Vdp2* lines, Vdp2* regs, u8* ram, u8* color_ram, struct CellScrollData * cell_data)
+ {
+    int i, j;
+@@ -869,6 +902,7 @@ static void FASTCALL Vdp2DrawScroll(vdp2draw_struct *info, Vdp2* lines, Vdp2* re
+ 	   mosaic_y = mosaic_table[info->mosaicymask-1];
+    }
+ 
++   sattap_plane(info->titan_which_layer, info, 0);
+    Vdp2GetInterlaceInfo(&start_line, &line_increment);
+ 
+    if (regs->SCRCTL & 1)
+@@ -992,6 +1026,7 @@ static void FASTCALL Vdp2DrawScroll(vdp2draw_struct *info, Vdp2* lines, Vdp2* re
+       else
+          info->LoadLineParams(info, &sinfo, j, lines);
+ 
++      sattap_line(info->titan_which_layer, j, info->enable != 0, (info->x << 8) + (linescrollx << 8), (int)(info->coordincx * 256), Y, info);
+       if (!info->enable)
+          continue;
+ 
+@@ -1017,6 +1052,7 @@ static void FASTCALL Vdp2DrawScroll(vdp2draw_struct *info, Vdp2* lines, Vdp2* re
+             x += linescrollx;
+             x &= 0x3FF;
+          }
++         if (sattap_on()) { sattap_show(info->titan_which_layer, i, j, TestBothWindow(regs->WCTLD >> 8, colorcalcwindow, i, j)); sattap_see(info->titan_which_layer, x, Y); }
+ 
+          // Fetch Pixel, if it isn't transparent, continue
+          if (!info->isbitmap)
+@@ -1076,6 +1112,7 @@ static void FASTCALL Vdp2DrawScroll(vdp2draw_struct *info, Vdp2* lines, Vdp2* re
+       }
+       output_y++;
+    }    
++   if (sattap_on()) { TapCells(info->titan_which_layer, info, &sinfo, regs, ram, color_ram); sattap_planeend(info->titan_which_layer, sinfo.xmask, sinfo.ymask); }
+ }
+ 
+ //////////////////////////////////////////////////////////////////////////////
+@@ -1167,11 +1204,14 @@ static void FASTCALL Vdp2DrawRotationFP(vdp2draw_struct *info, vdp2rotationparam
+          CalculateRotationValuesFP(p);
+ 
+          SetupScreenVars(info, &sinfo, info->PlaneAddr, regs);
++         p->msb = 0;
++         sattap_plane(info->titan_which_layer, info, 1); sattap_turn(info->titan_which_layer, p, xmul, ymul, C, F);
+ 
+          for (j = 0; j < vdp2height; j++)
+          {
+             info->LoadLineParams(info, &sinfo, j, lines);
+             ReadLineWindowClip(info->islinewindow, clip, &linewnd0addr, &linewnd1addr, ram, regs);
++            sattap_line(info->titan_which_layer, j, 1, 0, 0, 0, info);
+ 
+             for (i = 0; i < rbg0width; i++)
+             {
+@@ -1182,6 +1222,7 @@ static void FASTCALL Vdp2DrawRotationFP(vdp2draw_struct *info, vdp2rotationparam
+ 
+                x = GenerateRotatedXPosFP(p, i, xmul, ymul, C) & sinfo.xmask;
+                y = GenerateRotatedYPosFP(p, i, xmul, ymul, F) & sinfo.ymask;
++               if (sattap_on()) { sattap_show(info->titan_which_layer, i, j, -1); sattap_see(info->titan_which_layer, x, y); }
+ 
+                // Convert coordinates into graphics
+                if (!info->isbitmap)
+@@ -1202,6 +1243,7 @@ static void FASTCALL Vdp2DrawRotationFP(vdp2draw_struct *info, vdp2rotationparam
+             ymul += p->deltaYst;
+          }
+ 
++         if (sattap_on()) { TapCells(info->titan_which_layer, info, &sinfo, regs, ram, color_ram); sattap_planeend(info->titan_which_layer, sinfo.xmask, sinfo.ymask); }
+          return;
+       }
+    }
+@@ -1282,6 +1324,9 @@ static void FASTCALL Vdp2DrawRotationFP(vdp2draw_struct *info, vdp2rotationparam
+          lineInc = regs->LCTA.part.U & 0x8000 ? 2 : 0;
+       }
+ 
++      int flat = userpwindow || info->linescreen > 1;
++      if (!flat && p2 != NULL) { sattap_plane(6, info, 1); sattap_turn(6, p2, xmul2, ymul2, C2, F2); }
++      if (!flat) { sattap_plane(info->titan_which_layer, info, 1); sattap_turn(info->titan_which_layer, p, xmul, ymul, C, F); }
+       for (j = 0; j < rbg0height; j++)
+       {
+          if (p->deltaKAx == 0)
+@@ -1290,6 +1335,7 @@ static void FASTCALL Vdp2DrawRotationFP(vdp2draw_struct *info, vdp2rotationparam
+                                   p->coeftbladdr +
+                                   (coefy + touint(rcoefy)) *
+                                   p->coefdatasize, ram);
++            if (!flat) sattap_scale(p, coefy + touint(rcoefy));
+          }
+          if ((p2 != NULL) && p2->coefenab && (p2->deltaKAx == 0))
+          {
+@@ -1297,6 +1343,7 @@ static void FASTCALL Vdp2DrawRotationFP(vdp2draw_struct *info, vdp2rotationparam
+                                   p2->coeftbladdr +
+                                   (coefy2 + touint(rcoefy2)) *
+                                   p2->coefdatasize, ram);
++            if (!flat) sattap_scale(p2, coefy2 + touint(rcoefy2));
+          }
+ 
+          if (info->linescreen > 1)
+@@ -1310,6 +1357,7 @@ static void FASTCALL Vdp2DrawRotationFP(vdp2draw_struct *info, vdp2rotationparam
+          info->LoadLineParams(info, &sinfo, j, lines);
+          ReadLineWindowClip(info->islinewindow, clip, &linewnd0addr, &linewnd1addr, ram, regs);
+ 
++         if (!flat) { sattap_line(info->titan_which_layer, j, 1, 0, 0, 0, info); if (p2) sattap_line(6, j, 1, 0, 0, 0, info); }
+          if (userpwindow)
+             ReadLineWindowClip(isrplinewindow, rpwindow, &rplinewnd0addr, &rplinewnd1addr, ram, regs);
+ 
+@@ -1323,6 +1371,7 @@ static void FASTCALL Vdp2DrawRotationFP(vdp2draw_struct *info, vdp2rotationparam
+                                      p->coeftbladdr +
+                                      (coefy + coefx + toint(rcoefx + rcoefy)) *
+                                      p->coefdatasize, ram);
++               if (!flat) sattap_scale(p, coefy + coefx + toint(rcoefx + rcoefy));
+                coefx += toint(p->deltaKAx);
+                rcoefx += decipart(p->deltaKAx);
+             }
+@@ -1332,6 +1381,7 @@ static void FASTCALL Vdp2DrawRotationFP(vdp2draw_struct *info, vdp2rotationparam
+                                      p2->coeftbladdr +
+                                      (coefy2 + coefx2 + toint(rcoefx2 + rcoefy2)) *
+                                      p2->coefdatasize, ram);
++               if (!flat) sattap_scale(p2, coefy2 + coefx2 + toint(rcoefx2 + rcoefy2));
+                coefx2 += toint(p2->deltaKAx);
+                rcoefx2 += decipart(p2->deltaKAx);
+             }
+@@ -1339,6 +1389,7 @@ static void FASTCALL Vdp2DrawRotationFP(vdp2draw_struct *info, vdp2rotationparam
+             if (!TestBothWindow(info->wctl, clip, i, j))
+                continue;
+ 
++            if (!flat && sattap_on()) { sattap_show(info->titan_which_layer, i, j, -1); if (p2) sattap_show(6, i, j, -1); }
+             if (((! userpwindow) && p->msb) || (userpwindow && (! TestBothWindow(regs->WCTLD, rpwindow, i, j))))
+             {
+                if ((p2 == NULL) || (p2->coefenab && p2->msb)) continue;
+@@ -1363,6 +1414,7 @@ static void FASTCALL Vdp2DrawRotationFP(vdp2draw_struct *info, vdp2rotationparam
+                      if ((x > 512) || (y > 512)) continue;
+                }
+ 
++               if (!flat && sattap_on()) sattap_see(6, x, y);
+                // Convert coordinates into graphics
+                if (!info->isbitmap)
+                {
+@@ -1393,6 +1445,7 @@ static void FASTCALL Vdp2DrawRotationFP(vdp2draw_struct *info, vdp2rotationparam
+                      if ((x > 512) || (y > 512)) continue;
+                }
+ 
++               if (!flat && sattap_on()) sattap_see(info->titan_which_layer, x, y);
+                // Convert coordinates into graphics
+                if (!info->isbitmap)
+                {
+@@ -1429,6 +1482,7 @@ static void FASTCALL Vdp2DrawRotationFP(vdp2draw_struct *info, vdp2rotationparam
+             }
+          }
+       }
++      if (sattap_on()) { if (flat) sattap_flat(info->titan_which_layer); else { if (p2) { TapCells(6, info, &sinfo2, regs, ram, color_ram); sattap_planeend(6, sinfo2.xmask, sinfo2.ymask); } TapCells(info->titan_which_layer, info, &sinfo, regs, ram, color_ram); sattap_planeend(info->titan_which_layer, sinfo.xmask, sinfo.ymask); } }
+       return;
+    }
+ 
+@@ -2422,6 +2476,7 @@ void VIDSoftVdp1DrawStartBody(Vdp1* regs, u8 * back_framebuffer)
+       vdp1pixelsize = 2;
+    }
+ 
++   sattap_mode(vdp1width, vdp1pixelsize, vdp1interlace);
+    VIDSoftVdp1EraseFrameBuffer(regs, back_framebuffer);
+ 
+    //night warriors doesn't set clipping most frames and uses
+@@ -3095,6 +3150,7 @@ static void drawQuad(s16 tl_x, s16 tl_y, s16 bl_x, s16 bl_y, s16 tr_x, s16 tr_y,
+ 
+    if (is_pre_clipped(tl_x, tl_y, bl_x, bl_y, tr_x, tr_y, br_x, br_y, regs))
+       return;
++   { int xy[8] = { tl_x, tl_y, tr_x, tr_y, br_x, br_y, bl_x, bl_y }; sattap_quad(0, xy, regs, cmd, ram); }
+ 
+ 	characterWidth = ((cmd->CMDSIZE >> 8) & 0x3F) * 8;
+    characterHeight = cmd->CMDSIZE & 0xFF;
+@@ -3377,6 +3433,7 @@ void VIDSoftVdp1PolylineDraw(u8* ram, Vdp1*regs, u8 * back_framebuffer)
+ 	Y[2] = (int)regs->localY + (int)((s16)T1ReadWord(ram, regs->addr + 0x16));
+ 	X[3] = (int)regs->localX + (int)((s16)T1ReadWord(ram, regs->addr + 0x18));
+ 	Y[3] = (int)regs->localY + (int)((s16)T1ReadWord(ram, regs->addr + 0x1A));
++	{ int xy[8] = { X[0], Y[0], X[1], Y[1], X[2], Y[2], X[3], Y[3] }; sattap_quad(1, xy, regs, &cmd, ram); }
+ 
+    length = iterateOverLine(X[0], Y[0], X[1], Y[1], 1, NULL, NULL, regs, &cmd, ram, back_framebuffer);
+    gouraudLineSetup(&redstep, &greenstep, &bluestep, length, gouraudA, gouraudB, ram, regs, &cmd, back_framebuffer);
+@@ -3408,6 +3465,7 @@ void VIDSoftVdp1LineDraw(u8* ram, Vdp1*regs, u8* back_framebuffer)
+ 	y1 = (int)regs->localY + (int)((s16)T1ReadWord(ram, regs->addr + 0x0E));
+ 	x2 = (int)regs->localX + (int)((s16)T1ReadWord(ram, regs->addr + 0x10));
+ 	y2 = (int)regs->localY + (int)((s16)T1ReadWord(ram, regs->addr + 0x12));
++	{ int xy[8] = { x1, y1, x2, y2, 0, 0, 0, 0 }; sattap_quad(2, xy, regs, &cmd, ram); }
+ 
+    length = iterateOverLine(x1, y1, x2, y2, 1, NULL, NULL, regs, &cmd, ram, back_framebuffer);
+    gouraudLineSetup(&redstep, &bluestep, &greenstep, length, gouraudA, gouraudB, ram, regs, &cmd, back_framebuffer);
+@@ -3619,6 +3677,7 @@ void VidsoftDrawSprite(Vdp2 * vdp2_regs, u8 * spr_window_mask, u8* vdp1_front_fr
+       info.titan_which_layer = TITAN_SPRITE;
+ 
+       info.linescreen = (vdp2_regs->LNCLEN >> 5) & 1;
++      sattap_sprites(prioritytable, colorcalctable, vdp2_regs, &info, vdp1pixelsize == 2 ? vdp1width : -vdp1width, vdp1_regs->TVMR & 2);
+ 
+       Vdp2GetInterlaceInfo(&start_line, &line_increment);
+ 
+@@ -3632,6 +3691,7 @@ void VidsoftDrawSprite(Vdp2 * vdp2_regs, u8 * spr_window_mask, u8* vdp1_front_fr
+             LoadLineParamsSprite(&info, i2 / 2, vdp2_lines);
+          else
+             LoadLineParamsSprite(&info, i2, vdp2_lines);
++         sattap_spriteline(i2, &info);
+ 
+          if (vdp2_interlace)
+          {
+@@ -3647,6 +3707,7 @@ void VidsoftDrawSprite(Vdp2 * vdp2_regs, u8 * spr_window_mask, u8* vdp1_front_fr
+          {
+ 
+             info.titan_shadow_type = 0;
++            if (sattap_on()) { if ((vdp2_regs->SPCTL & 0x10) || TestBothWindow(wctl, clip, i, i2)) sattap_clip(0, i, i2); if (TestBothWindow(vdp2_regs->WCTLD >> 8, colorcalcwindow, i, i2)) sattap_clip(1, i, i2); }
+ 
+             // See if screen position is clipped, if it isn't, continue
+             if (!(vdp2_regs->SPCTL & 0x10))
+@@ -3905,6 +3966,7 @@ void VIDSoftVdp2DrawEnd(void)
+    }
+ 
+    TitanRender(dispbuffer);
++   sattap_frame(dispbuffer, vdp2width, vdp2height, vdp1frontframebuffer, vdp1backframebuffer);
+ 
+    VIDSoftVdp1SwapFrameBuffer();
+ 
+@@ -4155,6 +4217,7 @@ void VIDSoftVdp1SwapFrameBuffer(void)
+          VidsoftWaitForVdp1Thread();
+       }
+ 
++      sattap_swap();
+       temp = vdp1frontframebuffer;
+       vdp1frontframebuffer = vdp1backframebuffer;
+       vdp1backframebuffer = temp;
+@@ -4175,6 +4238,7 @@ void VIDSoftVdp1EraseFrameBuffer(Vdp1* regs, u8 * back_framebuffer)
+       if (h > vdp1height) h = vdp1height;
+       w = ((regs->EWRR >> 6) & 0x3F8) + 8;
+       if (w > vdp1width) w = vdp1width;
++      if (vdp1pixelsize == 2) sattap_erase((regs->EWLR >> 6) & 0x1F8, regs->EWLR & 0x1FF, w, h, regs->EWDR);
+ 
+       if (vdp1pixelsize == 2)
+       {
+@@ -4188,6 +4252,7 @@ void VIDSoftVdp1EraseFrameBuffer(Vdp1* regs, u8 * back_framebuffer)
+       {
+          w = regs->EWRR >> 9;
+          w *= 16;
++         sattap_erase((regs->EWLR >> 6) & 0x1F8, regs->EWLR & 0x1FF, w, h, regs->EWDR & 0xFF);
+ 
+          for (i2 = (regs->EWLR & 0x1FF); i2 < h; i2++)
+          {
