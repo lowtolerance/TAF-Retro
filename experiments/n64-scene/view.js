@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 lowtolerance
 // Draws a scene with WebGL 2. It knows meshes, matrices, textures, shading steps and blending, and nothing about any console.
 export class View {
   constructor(canvas, w = 320, h = 240) {

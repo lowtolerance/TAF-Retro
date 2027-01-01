@@ -80,3 +80,7 @@ Logs, packets and pages hold artwork and sound from the game. Keep them private.
 | `sound.mjs` | server | The emulator's sound to Opus |
 | `scene.js`, `view.js` | client | Packets to scene, scene to screen |
 | `check.mjs`, `render.mjs` | tests | Same scene on both sides, and how close the picture is |
+
+## License
+
+`encoder.mjs`, `scene.js` and `view.js` are MIT, like their copies in [RBI](https://github.com/lowtolerance/RBI), where the format is described. Everything else here is GPL-2.0-or-later.

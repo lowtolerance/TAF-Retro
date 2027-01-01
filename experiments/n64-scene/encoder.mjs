@@ -1,9 +1,11 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 lowtolerance
 // The server's half: compares each scene with what the client already has, and writes only the difference.
 // It keeps the client's copy of every matrix, so small errors never build up past the limit below.
 import { deflateRawSync } from 'node:zlib';
 import { motion, place, step, times, drift, sweep, TURN, GENERAL } from './scene.js';
-import { mul } from './reader.mjs';
+// Row vectors times matrix, rows stored one after another.
+function mul(a, b) { const o = new Array(16); for (let r = 0; r < 16; r += 4) for (let c = 0; c < 4; c++) o[r + c] = a[r] * b[c] + a[r + 1] * b[4 + c] + a[r + 2] * b[8 + c] + a[r + 3] * b[12 + c]; return o; }
 class Out {
   b = [];
   u(v) { while (v > 127) { this.b.push((v % 128) | 128); v = Math.floor(v / 128); } this.b.push(v); }

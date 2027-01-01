@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 lowtolerance
 // The client's half of the scene format: unpacks packets and keeps the scene. Pair it with view.js. No console knowledge here.
 export class In {
   constructor(b) { this.b = b; this.i = 0; }
