@@ -7,7 +7,7 @@ const [, , rom, dir, amount='720']=process.argv;
 if(!rom||!dir||!Number.isInteger(+amount)||amount<1||amount>3600)
   throw Error('node record.mjs ROM NEW_DIRECTORY [1..3600]');
 fs.mkdirSync(dir,{mode:0o700});
-const digest=createHash('sha256'), core=new Core(rom,'./tap',true);
+const digest=createHash('sha256'), core=new Core(rom,'./tap',true,true);
 try{
   for(let i=0;i<+amount;i++){
     const mask=i<220?(i%45<6?8:0):i>=284&&i<290?32:i>=330&&i%30<6?1:0;

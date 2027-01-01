@@ -25,6 +25,16 @@ git -C core checkout -q --detach FETCH_HEAD
   grep -q rbi_vi "$vi"
   sed -i '/uint16_t pix = vi_read_idx16((frame_buffer >> 1) + line + x);/a\                            {extern void rbi_pixel(unsigned,unsigned,uint32_t,uint16_t,unsigned); rbi_pixel(x,y,(frame_buffer>>1)+line+x,pix,ctrl.gamma_enable);}' "$vi"
   grep -q rbi_pixel "$vi"
+  # Snapshot before a fresh graphics task. cxd4 DMA reads select the
+  # pages copied from this snapshot, never the post-transform RDP stream.
+  sp=mupen64plus-core/src/device/rcp/rsp/rsp_core.c
+  su=mupen64plus-rsp-cxd4/su.c
+  sed -i '/^        unprotect_framebuffers(\&sp->dp->fb);/a\        {extern void geo_begin(const void*,unsigned,const void*); geo_begin(sp->ri->rdram->dram,(unsigned)sp->ri->rdram->dram_size,sp->mem);}' "$sp"
+  sed -i '/^        l_zb_shadow_armed = 1;/a\        {extern void geo_end(void); geo_end();}' "$sp"
+  sed -i '/^                (offD > MAX_DRAM_DMA_ADDR) ? 0 : .*DRAM + offD);/a\            {extern void geo_read(unsigned); geo_read(offD);}' "$su"
+  test "$(grep -c 'geo_begin(' "$sp")" = 1
+  test "$(grep -c 'geo_end(' "$sp")" = 1
+  test "$(grep -c 'geo_read(' "$su")" = 1
   # The frontend supplies rbi_cmd, and the final link checks unresolved symbols.
   sed -i 's/-Wl,--no-undefined//g' Makefile
   make -j2 HAVE_OPENGL=0 HAVE_GLIDE64=0 HAVE_GLIDEN64=0 HAVE_GLN64=0 HAVE_RICE=0 HAVE_PARALLEL=0 HAVE_PARALLEL_RSP=0

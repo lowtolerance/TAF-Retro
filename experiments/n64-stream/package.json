@@ -5,6 +5,6 @@
   "engines": {"node": ">=24"},
   "scripts": {"test": "node --test *.test.mjs"},
   "dependencies": {
-    "@lowtolerance/rbi": "git+https://github.com/lowtolerance/RBI.git#95286df9f5fdd9d281be50493437685817629c34"
+    "@lowtolerance/rbi": "git+https://github.com/lowtolerance/RBI.git#eadbf831d25b2992709d93017649ed67ef141252"
   }
 }

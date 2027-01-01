@@ -2,9 +2,10 @@ import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 
 export class Core {
-  constructor(rom, executable='./tap', audit=false) {
+  constructor(rom, executable='./tap', audit=false, geo=false) {
+    this.geo=geo;
     this.audit=audit;
-    this.child=spawn(executable,audit?[rom,'--audit']:[rom],{stdio:['pipe','pipe','inherit']});
+    this.child=spawn(executable,geo?[rom,audit?'--geo-audit':'--geo']:audit?[rom,'--audit']:[rom],{stdio:['pipe','pipe','inherit']});
     this.child.on('error',err=>{ this.error=err; });
     this.child.stdin.on('error',()=>this.close());
     this.chunks=this.child.stdout[Symbol.asyncIterator]();
@@ -61,6 +62,14 @@ export class Core {
       primitives.forEach((p,i)=>p.tag=first+i);
       evidence={gamma:data.readUInt32LE(8),owners:new Uint32Array(data.buffer,data.byteOffset+12,320*240)};
     }
+    let tasks;
+    if(this.geo){
+      const head=await this.read(12),count=head.readUInt32LE(0),n=head.readUInt32LE(4);
+      if(count>16 || n>1048576)throw RangeError('Geometry probe header');
+      const bytes=await this.read(4*n);
+      tasks={count,dropped:head.readUInt32LE(8),
+        data:n?new Uint32Array(bytes.buffer,bytes.byteOffset,n):new Uint32Array()};
+    }
     // Presentation can trail the draw target by several interrupts.
     // Keep bounded snapshots and align projected triangles to VI scanout.
     this.buffers ??= new Map();
@@ -75,7 +84,7 @@ export class Core {
       if(delta>=0 && delta<640*12 && delta%640===0){presented=batch;offset=delta/640;break;}
     }
     return {frame,origin,pad,video,words,pixels,pcm,primitives:presented,dma,stereo,
-      display,displayHeight,offset,gamma,evidence};
+      display,displayHeight,offset,gamma,evidence,tasks};
   }
   close(){ this.child.stdin.destroy();this.child.kill(); }
 }

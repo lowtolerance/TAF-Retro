@@ -10,9 +10,10 @@ import assert from 'node:assert/strict';
 const [dir,adapter='.',mode='adaptive',audio='stereo',bundle]=process.argv.slice(2);
 const {N64Stream}=await import(adapter+'/n64.mjs');
 const manifest=JSON.parse(fs.readFileSync(dir+'/index.json'));
-assert.ok(['adaptive','forced','plain','rgb15'].includes(mode));
+assert.ok(['adaptive','forced','plain','rgb15','geo','geo-profile'].includes(mode));
 assert.ok(['stereo','silent'].includes(audio));
-const stream=new N64Stream(320,240,{mesh:mode!=='plain',profile:mode==='forced',rgb15:mode==='rgb15',live:true,
+const stream=new N64Stream(320,240,{mesh:mode!=='plain',profile:mode==='forced',rgb15:mode==='rgb15'||mode.startsWith('geo'),live:true,
+  geo:mode.startsWith('geo'),forceGeo:mode==='geo-profile',
   rate:audio==='stereo'?32040:0,stereo:true});
 const engine=new Engine(stream.setup);
 let bridge;
@@ -26,14 +27,14 @@ if(bundle){
 }
 const digest=createHash('sha256'), result=createHash('sha256');
 const expand=c=>((c&31)<<3)|((c&31)>>2);
-const fresh=()=>({frames:0,packets:0,rgb15Frames:0,bridgeFrames:0,meshFrames:0,trials:0,copies:0,shapes:0,pixels:0,samplePairs:0,ms:[]});
+const fresh=()=>({frames:0,packets:0,tasks:{},geometry:{frames:0,trials:0},rgb15Frames:0,bridgeFrames:0,meshFrames:0,trials:0,copies:0,shapes:0,pixels:0,samplePairs:0,ms:[]});
 const all=fresh(),late=fresh();
 for(let i=0;i<manifest.frames;i++) {
   const f=deserialize(fs.readFileSync(dir+'/'+i));
   for(const v of [f.pixels,f.stereo,f.words])digest.update(v);
   f.gamma ??= f.evidence.gamma;
   const start=performance.now();
-  const {packet,rgb15Bytes,meshStats,trialMesh,copies,usedShapes}=stream.frame(f);
+  const {packet,taskStats,geoStats,geoTrial,rgb15Bytes,meshStats,trialMesh,copies,usedShapes}=stream.frame(f);
   const time=performance.now()-start;
   const {picture,samples}=engine.frame(packet);
   if(bridge){
@@ -52,6 +53,10 @@ for(let i=0;i<manifest.frames;i++) {
     if(picture[j]!==rgb)throw Error('Frame '+i+' pixel '+j);
   }
   for(const s of i<360?[all]:[all,late]){
+    s.geometry.trials+=+!!geoTrial;
+    s.geometry.frames+=+!!geoStats;
+    for(const [name,v] of Object.entries(geoStats??{}))s.geometry[name]=(s.geometry[name]??0)+v;
+    for(const [name,v] of Object.entries(taskStats??{}))s.tasks[name]=(s.tasks[name]??0)+v;
     s.frames++;s.rgb15Frames+=+(rgb15Bytes>0);s.bridgeFrames+=+!!bridge;s.ms.push(time);s.packets+=packet.length;
     s.trials+=+trialMesh;s.copies+=copies;s.shapes+=+usedShapes;
     s.pixels+=picture.length;s.samplePairs+=(samples?.length??0)/2;

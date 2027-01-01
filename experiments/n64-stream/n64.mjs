@@ -1,3 +1,5 @@
+import { Scene } from './scene.mjs';
+import { ObjectDraw } from './object-draw.mjs';
 import { TextureCache } from './textures.mjs';
 import { spans } from './spans.mjs';
 // Host-side prediction only. The final RGBA5551 scanout is authoritative.
@@ -117,18 +119,24 @@ function predict(words, state, width, height, origin) {
 }
 
 export class N64Stream {
-  constructor(width = 320, height = 240, { rate, live = false, mesh=false, rgb15=false, stereo=false, profile=false, measure=true } = {}) {
+  constructor(width = 320, height = 240, { rate, live = false, mesh=false, rgb15=false, geo=false, forceGeo=false, stereo=false, profile=false, measure=true } = {}) {
     if (![width, height].every(n => Number.isInteger(n) && n > 0 && n <= 1024)) throw RangeError('Bad dimensions');
     const w = power(width), h = power(height);
     this.setup = { size: [width,height], surfaces: [[w,h]], colors: Array.from({ length: 32768 }, (_,i) => rgb(i)) };
     this.surface = { w, h, b: new Uint16Array(w*h) };
     this.state = { clip: [0,0,width,height], primitive: 0, fill: 0 };
     if (rgb15 && w*h<=262144) this.setup.rgb15=1;
+    if(geo && width===320 && height===240){
+      this.setup.geo=1;
+      this.scene=new Scene();
+      this.geometry=new ObjectDraw();
+      this.forceGeo=forceGeo;
+    }
+    this.measure=measure;
     if (mesh) {
       this.setup.mesh=1;
       this.projector=new Projector();
       this.profile=profile;
-      this.measure=measure;
     }
     if (rate) {
       this.setup.player = { rate, samples:stereo?2:1 };
@@ -142,7 +150,7 @@ export class N64Stream {
     this.list = quantize([['sheet',0,-1,0,height,0,0,256,0,0,256,1,-1,0,0,0]], 1, width, height);
   }
 
-  frame({ words = new Uint32Array(), origin = 0, pixels, primitives=[], displayHeight=240, offset=0, gamma=false, dma, stereo, pcm = new Int16Array() }) {
+  frame({ words = new Uint32Array(), origin = 0, pixels, primitives=[], displayHeight=240, offset=0, gamma=false, tasks, display=0, dma, stereo, pcm = new Int16Array() }) {
     const [width,height] = this.setup.size;
     if (!(words instanceof Uint32Array) || words.length > 1048576 ||
         !(pixels instanceof Uint16Array) || pixels.length !== width * height ||
@@ -153,8 +161,18 @@ export class N64Stream {
     for (let y = 0, i = 0; y < height; y++)
       for (let x = 0; x < width; x++) want[y*s.w+x] = pack(pixels[i++]);
 
+    const scene=this.scene?.frame(tasks,display);
     const sound = this.dmaBank?.frame(stereo,dma) ?? this.bank?.frame(pcm);
-    const encode = (edits, commit = false) => this.encoder.frame({ notes:sound?.notes, groups: [edits.filter(Boolean).concat(sound?.edits ?? [])], list: this.list }, commit);
+    // Each alternative is compressed once. Rejecting it cannot change
+    // either the sound history or the next packet's compression dictionary.
+    const prepared = new Map();
+    const encode = (edits, commit = false) => {
+      if (!prepared.has(edits)) prepared.set(edits, this.encoder.prepare({
+        notes:sound?.notes, groups:[edits.filter(Boolean).concat(sound?.edits ?? [])], list:this.list
+      }));
+      const trial=prepared.get(edits);
+      return commit ? trial.commit() : trial.packet;
+    };
     const direct = [this.live ? spans(s,want) : repaint([s], 0, want, 0, height)];
     const trial = shapes.length && direct[0] && (!this.live || (shapes.length <= 256 && direct[0].colors.length > 128));
     let baseline = trial || !this.live ? encode(direct).length : null;
@@ -224,11 +242,35 @@ export class N64Stream {
         }
       }
     }
+    let geoStats,geoTrial=false;
+    if(scene?.draws && direct[0] && (selected===direct || rgb15Bytes)){
+      const proposal=this.geometry.trial(scene,primitives,s,want,displayHeight,gamma,this.forceGeo);
+      if(proposal){
+        geoTrial=true;
+        const {edit,temp,stats}=proposal;
+        const repair=rgb15Bytes?{k:'rgb15',at:0,data:encodeRgb15(temp.b,want,s.w,s.h)}:spans(temp,want);
+        const candidate=[edit,repair];
+        const price=!this.forceGeo||this.measure;
+        if(price)baseline ??= encode(direct).length;
+        const difference=price?encode(candidate).length-encode(selected).length:0;
+        if(this.forceGeo||difference<0){
+          let contributed=0,damaged=0;
+          for(let i=0;i<want.length;i++){
+            if(s.b[i]!==want[i] && temp.b[i]===want[i])contributed++;
+            if(s.b[i]===want[i] && temp.b[i]!==want[i])damaged++;
+          }
+          if(rgb15Bytes)rgb15Bytes=repair.data.length;
+          geoStats={...stats,contributed,damaged,priced:+price,wins:+(difference<0),extraBytes:difference};
+          selected=candidate;
+          proposal.commit();
+        }
+      }
+    }
     const packet = encode(selected, true);
     s.b = want;
     this.state = state;
     const rawPaint=selected.reduce((n,e)=>n+(e?.colors?.byteLength??0),0);
     const rawMesh=selected[0]?.k==='mesh'?selected[0].commands.reduce((n,c)=>n+4*c.length,0):0;
-    return { packet, rgb15Bytes, meshStats, trialMesh, rawPaint, rawMesh, audioEvents:sound?.notes.events.length??0, baseline: baseline ?? packet.length, predicted: shapes.length, skipped, mismatches, usedShapes: selected[0]?.k === "shapes", copies, modes };
+    return { packet, taskStats:scene?.stats,geoStats,geoTrial,rgb15Bytes, meshStats, trialMesh, rawPaint, rawMesh, audioEvents:sound?.notes.events.length??0, baseline: baseline ?? packet.length, predicted: shapes.length, skipped, mismatches, usedShapes: selected[0]?.k === "shapes", copies, modes };
   }
 }

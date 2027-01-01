@@ -12,18 +12,20 @@ import { Controls } from './controls.mjs';
 
 const user = { id:1, handle:'RbiTest', pass_hash:await hashPassword(readFileSync('pass','utf8').trim()) };
 const profileUser = { ...user, id:2, handle:'RbiProfile' };
-const db = { userByHandle:h=>[user,profileUser].find(u=>u.handle===h) };
+const geometryUser = { ...user, id:3, handle:'RbiGeometry' };
+const accounts=[user,profileUser,geometryUser];
+const db = { userByHandle:h=>accounts.find(u=>u.handle===h) };
 const peer = process.env.TEST_PEER;
 if(!peer)throw Error('TEST_PEER required');
 let busy=false;
 const server=startSshTransport({host:'0.0.0.0',port: Number(process.env.TEST_PORT), hostKeyPath:'testkey',db},async(t,login)=>{
   const account=login?.(db);
-  if (busy || t.remote!==peer || ![user,profileUser].includes(account)) return t.close();
-  const profile=account===profileUser;
+  if (busy || t.remote!==peer || !accounts.includes(account)) return t.close();
+  const profile=account===profileUser,forceGeo=account===geometryUser;
   busy=true;
   const controls=new Controls();
   let outstanding=0, pending='';
-  let mesh=false,rgb15=false;
+  let mesh=false,rgb15=false,geo=false;
   let input='',acked=false,ready=false,failed=false;
   t.on('data',buf=>{
     controls.input(buf);
@@ -32,10 +34,14 @@ const server=startSshTransport({host:'0.0.0.0',port: Number(process.env.TEST_POR
     pending=replies.pop().slice(-3);
     outstanding=Math.max(0,outstanding-replies.length);
     input=(input+buf.toString('latin1')).slice(-2048);
-    ready ||= /\x1bP>\|[ -~]* RBI1[ -~]*\x1b\\/.test(input);
-    mesh ||= /\x1bP>\|[ -~]* RBI1 MESH1[ -~]*\x1b\\/.test(input);
-    rgb15 ||= process.env.TEST_RGB15==='1' &&
-      /\x1bP>\|[ -~]* RBI1(?: [!-~]+)* RGB15(?: [!-~]+)*\x1b\\/.test(input);
+    for(const reply of input.matchAll(/\x1bP>\|([ -~]*)\x1b\\/g)){
+      const tokens=reply[1].split(' ');
+      if(!tokens.includes('RBI1'))continue;
+      ready=true;
+      mesh ||= tokens.includes('MESH1');
+      rgb15 ||= process.env.TEST_RGB15==='1' && tokens.includes('RGB15');
+      geo ||= process.env.TEST_GEO==='1' && tokens.includes('GEO1');
+    }
     acked ||= input.includes('\x1b_RBI1;A;1;0\x1b\\');
     failed ||= input.includes('\x1b_RBI1;N;');
   });
@@ -45,20 +51,22 @@ const server=startSshTransport({host:'0.0.0.0',port: Number(process.env.TEST_POR
       t.once('close',finish);t.once('drain',finish);
     });
   }
-  const stats={profile,rgb15Frames:0,meshFrames:0,meshTrials:0,repairRawBytes:0,meshRawBytes:0,dma:0,events:0,ticks:0,frames:0,copies:0,commands:0,predicted:0,shapes:0,audio:0,bytes:0,changes:0};
+  const stats={profile,forceGeo,tasks:{},geometry:{frames:0,trials:0},rgb15Frames:0,meshFrames:0,meshTrials:0,repairRawBytes:0,meshRawBytes:0,dma:0,events:0,ticks:0,frames:0,copies:0,commands:0,predicted:0,shapes:0,audio:0,bytes:0,changes:0};
   let core;
   try{
     await send('\x1b[2JNightline N64 test\r\n'+terminal.probe);
     for(let i=0;!ready && i<150 && !t.closed;i++)await delay(20);
     if(!ready)throw Error('no advertisement');
     if(profile&&!mesh)throw Error('MESH1 required for profiling');
+    if(forceGeo && !geo)throw Error('GEO1 required for geometry profiling');
+    stats.geo=geo&&!profile;
     stats.mesh=mesh;
     stats.rgb15=rgb15&&!profile;
-    const stream=new N64Stream(320,240,{rate:32040,live:true,mesh,rgb15:stats.rgb15,stereo:true,profile,measure:false});
+    const stream=new N64Stream(320,240,{rate:32040,live:true,mesh,geo:stats.geo,forceGeo,rgb15:stats.rgb15,stereo:true,profile,measure:false});
     await send('\x1b[>11u'+terminal.setup(stream.setup,[],1));
     for(let i=0;!acked && i<150 && !t.closed;i++)await delay(20);
     if(!acked)throw Error('no setup receipt');
-    core=new Core('game.z64');
+    core=new Core('game.z64','./tap',false,stats.geo);
     const bgra=Buffer.alloc(320*240*4);
     const start=performance.now();
     let last=0;
@@ -76,6 +84,10 @@ const server=startSshTransport({host:'0.0.0.0',port: Number(process.env.TEST_POR
       stats.ticks=f.frame;
       if(t.closed)break;
       const r=stream.frame(f);
+      for(const [key,v] of Object.entries(r.taskStats??{}))stats.tasks[key]=(stats.tasks[key]??0)+v;
+      for(const [key,v] of Object.entries(r.geoStats??{}))stats.geometry[key]=(stats.geometry[key]??0)+v;
+      stats.geometry.frames+=+!!r.geoStats;
+      stats.geometry.trials+=+r.geoTrial;
       stats.rgb15Frames+=Number(r.rgb15Bytes>0);
       stats.meshTrials+=Number(r.trialMesh);
       stats.repairRawBytes+=r.rawPaint;

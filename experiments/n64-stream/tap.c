@@ -8,6 +8,7 @@
 #include <sys/prctl.h>
 #include <signal.h>
 #include "ownership.inc"
+#include "pre-rsp.inc"
 static uint32_t words[1048576], nw, target, pad, total, active;
 static uint16_t pixels[320*240];
 static int16_t audio[65536];
@@ -96,10 +97,11 @@ static size_t batch(const int16_t *a,size_t n){
 }
 static void sample(int16_t l,int16_t r){int16_t a[]={l,r};batch(a,1);}
 int main(int argc,char **argv){
-    if(argc==3 && !strcmp(argv[2],"--audit")){
+    pre.enabled=argc==3 && (!strcmp(argv[2],"--geo") || !strcmp(argv[2],"--geo-audit"));
+    if(argc==3 && (!strcmp(argv[2],"--audit") || !strcmp(argv[2],"--geo-audit"))){
         trace_writes=calloc(4194304,sizeof *trace_writes);
         if(!trace_writes)return 1;
-    }else if(argc!=2)return 1;
+    }else if(argc!=2 && !pre.enabled)return 1;
     prctl(PR_SET_PDEATHSIG,SIGTERM);
     FILE *out=fdopen(dup(1),"wb");dup2(2,1);
     FILE *file=fopen(argv[1],"rb");if(!file)return 2;
@@ -116,6 +118,7 @@ int main(int argc,char **argv){
     fprintf(stderr,"Timing %.2f %.2f\n",av.timing.fps,av.timing.sample_rate);
     uint32_t request[2];
     while(fread(request,4,2,stdin)==2){
+        pre.count=pre.used=pre.dropped=0;
         first=serial+1;
         pad=request[0];nw=na=used=nchunks=samples=0;
         if(!request[1]||request[1]>8)return 6;
@@ -127,6 +130,11 @@ int main(int argc,char **argv){
             uint32_t info[]={first,serial,vi_gamma};
             fwrite(info,4,3,out);
             fwrite(owners,4,320*240,out);
+        }
+        if(pre.enabled){
+            uint32_t info[]={pre.count,pre.used,pre.dropped};
+            fwrite(info,4,3,out);
+            fwrite(pre.records,4,pre.used,out);
         }
         if(fflush(out))break;
     }

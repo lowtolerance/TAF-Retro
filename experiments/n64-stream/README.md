@@ -1,13 +1,21 @@
-# N64 RDP capture and RBI1 streaming
+# N64 pre-RSP and RDP capture with RBI1 streaming
 
 This is an opt-in Linux emulator harness and an isolated Nightline SSH test
 door. It requires an existing authorized ROM and a compatible Relay client.
 Nothing here registers a game with the regular Retro shelf or starts a service
 on install. No ROM, save, private board files, media or credentials are included.
 
-## After N14
+## Retained geometry
 
-Read [the prediction audit and Windows results](PREDICTION.md). Use the
+See [capture, cache behavior and verification](CAPTURE.md). Use the
+[pinned RBI engine](https://github.com/lowtolerance/RBI/tree/eadbf831d25b2992709d93017649ed67ef141252)
+and [GEO1 Relay](https://github.com/lowtolerance/Relay/tree/9b7255cfd738b6e2b5d5bdcc2d051ae08766b613).
+Rebuild the core and tap in a fresh directory. The new probe is opt-in.
+Only the host sees emulated memory or interprets display lists.
+
+## Historical RGB15 build after N14
+
+Read [the prediction audit and Windows results](PREDICTION.md). That run used the
 [pinned generic engine](https://github.com/lowtolerance/RBI/tree/95286df9f5fdd9d281be50493437685817629c34)
 and [Windows client](https://github.com/lowtolerance/Relay/tree/52f601571c0d03f6f1b590d7d81879efb79a1ead).
 Rebuild the tap together with core.mjs. The private height word reserves
@@ -61,7 +69,7 @@ per session. The frontend pipes are private little-endian binary streams.
 
 ## Reproduce locally
 
-Use Node 24 and the MESH1 dependency pinned in this directory's package.json.
+Use Node 24 and the RBI dependency pinned in this directory's package.json.
 From this directory run
 
     node --test *.test.mjs
@@ -91,8 +99,9 @@ key at testkey, a randomly generated temporary password in a mode 0600 file
 named pass, and a source-restricted test port. Configure TEST_PEER and
 TEST_PORT for that IPv4 address and port. Run node isolated.mjs as an
 unprivileged user with a time limit and resource caps. The harness uses
-Nightline's SSH transport and password verifier with two temporary
-identities sharing the same temporary password. RbiProfile requires MESH1
+Nightline's SSH transport and password verifier with three temporary
+identities sharing the same temporary password. RbiGeometry requires GEO1
+and exercises the path described in CAPTURE.md. RbiProfile requires MESH1
 and sends qualifying mesh candidates even if more expensive. RbiTest
 selects adaptive mode, skipping unlikely wins and retaining a mesh only if
 its compressed packet beats the direct trial. Legacy clients get the
@@ -100,7 +109,7 @@ non-mesh path. Run node trace.mjs game.z64 for a separate offline test
 that prices both encodings, verifies every pixel and checks stereo output. The SSH harness launches the emulator directly after a
 successful login and RBI negotiation. The normal menus are bypassed.
 
-Pin the independent test key in the Relay experimental/rbi-rgb15 test
+Pin the independent test key in the Relay experimental/rbi-geo1 test
 client. Run from a fresh empty profile as described in its tests/RBI-INTERNET.md.
 Run python3 analyze.py PROFILE_DIRECTORY on a single session. Use a fresh
 session after loss, rejection or reset. Remove the temporary rule, processes,
@@ -119,8 +128,9 @@ node bridge-check.mjs /path/to/Relay/rbi/engine.js checks 300 synthetic
 packets in the generated client under Node, comparing both audio and pixels
 to a second reference decoder. Execute this only on a trusted local build.
 
-For Windows use the environment values in training.json for the 80-second
-session. Set RBI_USER to RbiProfile or RbiTest, supply RBI_HOST, RBI_PORT,
+For Windows use geometry-training.json for the 80-second geometry test
+or training.json for the earlier sequence.
+Set RBI_USER to RbiGeometry, RbiProfile or RbiTest, supply RBI_HOST, RBI_PORT,
 RBI_PASSWORD and RBI_PIN separately, and launch the compiled rbi-internet
 executable inside an empty directory. The same wall-clock script does not
 guarantee identical game states across two connections. To check the 3x
