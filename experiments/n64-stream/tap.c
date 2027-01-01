@@ -1,0 +1,95 @@
+// Linux libretro harness. Private little-endian pipes, single emulator instance.
+#include <libretro.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <stdarg.h>
+#include <sys/prctl.h>
+#include <signal.h>
+static uint32_t words[1048576], nw, target, pad, total, active;
+static uint16_t pixels[320*240];
+static int16_t audio[65536];
+static unsigned na;
+static int format;
+static void logger(enum retro_log_level level,const char *s,...) {
+    if(level<RETRO_LOG_WARN)return;
+    va_list a; va_start(a,s); vfprintf(stderr,s,a); va_end(a);
+}
+void rbi_cmd(const uint32_t *p,unsigned n) {
+    if(n>1048576-nw)abort();
+    memcpy(words+nw,p,n*4); nw+=n;
+    if(((p[0]>>24)&63)==63 && (p[0]&1023)==319)target=p[1]&0x3ffffff;
+}
+static bool env(unsigned c,void *data) {
+    switch(c) {
+    case RETRO_ENVIRONMENT_GET_LOG_INTERFACE: ((struct retro_log_callback*)data)->log=logger; return true;
+    case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: format=*(enum retro_pixel_format*)data; return true;
+    case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
+    case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY: *(const char**)data="."; return true;
+    case RETRO_ENVIRONMENT_GET_VARIABLE: {
+        struct retro_variable *v=data;
+        if(!strcmp(v->key,"parallel-n64-gfxplugin"))v->value="angrylion";
+        else if(!strcmp(v->key,"parallel-n64-rspplugin"))v->value="cxd4";
+        else if(!strcmp(v->key,"parallel-n64-angrylion-multithread"))v->value="2";
+        else if(!strcmp(v->key,"parallel-n64-angrylion-vioverlay"))v->value="Unfiltered";
+        else {v->value=NULL;return false;}
+        return true;
+    }
+    case RETRO_ENVIRONMENT_GET_CAN_DUPE: *(bool*)data=true; return true;
+    default:return false;
+    }
+}
+static void poll(void){}
+static int16_t input(unsigned p,unsigned d,unsigned idx,unsigned id){
+    if(p)return 0;
+    if(d==RETRO_DEVICE_ANALOG && idx==0 && id<2)
+        return id?(((int)(pad>>5&1)-(int)(pad>>4&1))*26000):(((int)(pad>>7&1)-(int)(pad>>6&1))*26000);
+    if(d==RETRO_DEVICE_JOYPAD && id<16)return pad>>id&1;
+    return 0;
+}
+static void video(const void *data,unsigned w,unsigned h,size_t pitch){
+    if(!data || !w || !h)return;
+    if(!active++)fprintf(stderr,"Video %ux%u format %d pitch %zu\n",w,h,format,pitch);
+    if(format!=RETRO_PIXEL_FORMAT_XRGB8888 || data==RETRO_HW_FRAME_BUFFER_VALID)abort();
+    for(unsigned y=0;y<240;y++){
+        const uint32_t *row=(const void*)((const char*)data+(y*h/240)*pitch);
+        for(unsigned x=0;x<320;x++){
+            unsigned c=row[x*w/320];
+            pixels[y*320+x]=((c>>8)&0xf800)|((c>>5)&0x7c0)|((c>>2)&62)|1;
+        }
+    }
+}
+static size_t batch(const int16_t *a,size_t n){
+    if(n>65536-na)abort();
+    for(size_t i=0;i<n;i++)audio[na++]=((int)a[2*i]+a[2*i+1])/2;
+    return n;
+}
+static void sample(int16_t l,int16_t r){int16_t a[]={l,r};batch(a,1);}
+int main(int argc,char **argv){
+    if(argc!=2)return 1;
+    prctl(PR_SET_PDEATHSIG,SIGTERM);
+    FILE *out=fdopen(dup(1),"wb");dup2(2,1);
+    FILE *file=fopen(argv[1],"rb");if(!file)return 2;
+    fseek(file,0,SEEK_END);long size=ftell(file);rewind(file);
+    if(size<4096||size>67108864)return 3;
+    void *rom=malloc(size);if(!rom||fread(rom,1,size,file)!=size)return 4;
+    fclose(file);
+    retro_set_environment(env);retro_set_input_poll(poll);retro_set_input_state(input);
+    retro_set_video_refresh(video);retro_set_audio_sample(sample);retro_set_audio_sample_batch(batch);
+    retro_init();
+    struct retro_game_info g={argv[1],rom,size,NULL};
+    if(!retro_load_game(&g))return 5;
+    struct retro_system_av_info av;retro_get_system_av_info(&av);
+    fprintf(stderr,"Timing %.2f %.2f\n",av.timing.fps,av.timing.sample_rate);
+    uint32_t request[2];
+    while(fread(request,4,2,stdin)==2){
+        pad=request[0];nw=na=0;
+        if(!request[1]||request[1]>8)return 6;
+        for(unsigned i=0;i<request[1];i++){retro_run();total++;}
+        uint32_t header[]={total,nw,target,na,pad,active};
+        fwrite(header,4,6,out);fwrite(words,4,nw,out);fwrite(pixels,2,320*240,out);fwrite(audio,2,na,out);
+        if(fflush(out))break;
+    }
+    retro_unload_game();retro_deinit();free(rom);
+}

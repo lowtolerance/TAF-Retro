@@ -24,7 +24,7 @@ test('rollback on truncated commands, skip texture rectangles, persist target an
   assert.throws(() => send(0xff100027,8,0xcf000000,0), /Truncated/);
   for (let y=2; y<10; y++) pixels.fill(0x07c1,y*40+2,y*40+10);
   const r = send(0xe4000000,0,0xff100027,4,0xf609c04c,0);
-  assert.equal(r.skipped,1);
+  assert.equal(r.modes.rectangles,1);
   assert.equal(r.mismatches,0);
   pixels.fill(0);
   assert.equal(send(0xff100027,8,0xf609c04c,0).predicted,0);
@@ -57,4 +57,50 @@ test('big-endian capture, alpha discarded, odd dimensions and malformed frames',
   assert.throws(() => [...capture(bytes.subarray(0,5),3,1)]);
   assert.throws(() => new N64Stream(0,1));
   assert.throws(() => new N64Stream(3,1).frame({ pixels:new Uint16Array(2) }));
+});
+
+import { Controls } from './controls.mjs';
+import { SampleBank } from './audio.mjs';
+
+test('split Kitty reports and held analog directions', () => {
+  const c = new Controls();
+  c.input(Buffer.from('\x1b[1;1:'),1);
+  c.input(Buffer.from('1C\x1b[120;1:1u'),10);
+  assert.equal(c.mask(100),384);
+  c.input(Buffer.from('\x1b[1;1:3C'),110);
+  assert.equal(c.mask(112),256);
+  assert.equal(c.mask(2500),0);
+});
+
+test('sample blocks reuse slots and silence stops playback', () => {
+  const bank = new SampleBank();
+  const pcm = new Int16Array(1024).fill(-4096);
+  assert.equal(bank.frame(pcm).edits.length,2);
+  assert.equal(bank.frame(pcm).edits.length,0);
+  const s = new N64Stream(320,240,{rate:32000,live:true}), e = new Engine(s.setup);
+  for (let i=0;i<4;i++) {
+    const f=fixture(i);
+    if(i===3)pcm.fill(0);
+    const r=s.frame({...f,pcm});
+    const {samples,picture}=e.frame(r.packet);
+    assert.equal(samples.length,2048);
+    assert.equal(samples[128],pcm[0]);
+    assert.equal(picture[20*320+i],i%2 ? 0x00ff00 : 0xff0000);
+  }
+});
+
+test('moving texture uses previous surface and repairs one changed texel', () => {
+  const host=new N64Stream(128,64,{live:true}), e=new Engine(host.setup);
+  for(const x of [0,64]) {
+    const pixels=new Uint16Array(128*64);
+    for(let j=0;j<4096;j++) pixels[(j>>6)*128+x+(j&63)]=((j*9973)^((j*j)>>3))|1;
+    if(x)pixels[x]=0xffff;
+    const words=Uint32Array.of(0xff10007f,0,0xfd10003f,4096,0xf5100000,0,
+      0xf3000000,0,0xe4000000|((x+64)<<14)|256,x<<14,0,0x04000400);
+    const r=host.frame({words,pixels});
+    const {picture}=e.frame(r.packet);
+    if(x){assert.equal(r.copies,1);assert.equal(picture[x],0xffffff);}
+    assert.equal(r.modes.loads,1);
+    assert.equal(r.modes.rectangles,1);
+  }
 });

@@ -1,5 +1,8 @@
+import { TextureCache } from './textures.mjs';
+import { spans } from './spans.mjs';
 // Host-side prediction only. The final RGBA5551 scanout is authoritative.
 import { Encoder, ShapeCoder, Shapes, quantize, repaint } from '@lowtolerance/rbi';
+import { SampleBank } from './audio.mjs';
 import { Out } from '@lowtolerance/rbi/wire';
 
 const expand = x => (x << 3) | (x >> 2);
@@ -37,7 +40,19 @@ function triangle(words, i, op, color) {
 }
 
 function predict(words, state, width, height, origin) {
-  const shapes = [];
+  const shapes = [], draws = [];
+  const modes = { perspective:0, depth:0, combine:0, rectangles:0, loads:0 };
+  state.tiles = [...(state.tiles ?? [])];
+  state.tmem = new Map(state.tmem);
+  function region(tile, x,y,r,b,signature) {
+    if (!state.compatible || state.address!==origin || draws.length>=2048) return;
+    x=Math.max(0,x); y=Math.max(0,y);
+    const w=Math.min(r,width)-x, h=Math.min(b,height)-y;
+    if (w<=0 || h<=0 || w*h<16 || w*h>16384) return;
+    const desc=state.tiles[tile];
+    const key=[state.tmem.get(desc?.base),desc?.id,state.combine,signature,w,h].join('/');
+    draws.push({key,x,y,w,h});
+  }
   let skipped = 0, budget = 16 * width * height;
   for (let i = 0; i < words.length;) {
     const a = words[i], b = words[i+1], op = a >>> 24 & 63;
@@ -50,10 +65,25 @@ function predict(words, state, width, height, origin) {
       state.compatible = (a >>> 19 & 31) === 2 && (a & 1023) + 1 === width;
     } else if (op === 55) state.fill = b;
     else if (op === 58) state.primitive = b;
-    else if (op === 47) state.cycle = a >>> 20 & 3;
+    else if (op === 47) {
+      state.cycle = a >>> 20 & 3;
+      state.perspective = !!(a & 0x80000);
+      state.depth = !!(b & 0x30);
+    } else if (op === 60) {
+      state.combine = a + ':' + b;
+      modes.combine++;
+    } else if (op === 61) state.texture = b & 0x3ffffff;
+    else if (op === 53) state.tiles[b>>>24&7] = {base:a&511,id:a+':'+b};
+    else if (op === 51 || op === 52 || op === 48) {
+      const tile=state.tiles[b>>>24&7];
+      if (tile) state.tmem.set(tile.base,[state.texture,a,b].join(':'));
+      modes.loads++;
+    }
     else if (op === 45) state.clip = [a >>> 14 & 1023, a >>> 2 & 1023, b >>> 14 & 1023, b >>> 2 & 1023];
     else if (tri || op === 54) {
       const [left, top, right, bottom] = state.clip;
+      if (tri && (op&2) && state.perspective) modes.perspective++;
+      if (tri && (op&1) && state.depth) modes.depth++;
       let shape;
       if (state.compatible && state.address === origin && shapes.length < 4096 && budget > 0) {
         if (tri) shape = triangle(words, i, op, state.primitive);
@@ -67,42 +97,62 @@ function predict(words, state, width, height, origin) {
       if (shape) {
         const [x,y,u,v,s,t] = shape.xy;
         budget -= tri ? (1 + Math.max(x,u,s) - Math.min(x,u,s)) * (1 + Math.max(y,v,t) - Math.min(y,v,t)) : u*v;
+        // Angrylion has already done the perspective divide, depth test
+        // and color combine. Try reusing the resolved projected region.
+        if (tri && (op&2)) {
+          const base=i+8+(op&4 ? 16 : 0);
+          region(a>>>16&7,Math.min(x,u,s),Math.min(y,v,t),Math.max(x,u,s),Math.max(y,v,t),
+            [u-x,v-y,s-x,t-y,words[base],words[base+1]].join(':'));
+        }
         shapes.push(shape);
       } else skipped++;
-    } else if (op === 36 || op === 37) skipped++;
+    } else if (op === 36 || op === 37) {
+      const extra=state.cycle>=2 ? 1 : 0;
+      region(b>>>24&7,b>>>14&1023,b>>>2&1023,(a>>>14&1023)+extra,(a>>>2&1023)+extra,
+        [op,words[i+2],words[i+3]].join(':'));
+      modes.rectangles++;
+    }
     i += n;
   }
-  return { shapes, skipped };
+  return { shapes, skipped, draws, modes };
 }
 
 export class N64Stream {
-  constructor(width = 320, height = 240) {
+  constructor(width = 320, height = 240, { rate, live = false } = {}) {
     if (![width, height].every(n => Number.isInteger(n) && n > 0 && n <= 1024)) throw RangeError('Bad dimensions');
     const w = power(width), h = power(height);
     this.setup = { size: [width,height], surfaces: [[w,h]], colors: Array.from({ length: 32768 }, (_,i) => rgb(i)) };
     this.surface = { w, h, b: new Uint16Array(w*h) };
     this.state = { clip: [0,0,width,height], primitive: 0, fill: 0 };
+    if (rate) {
+      this.setup.player = { rate, samples:1 };
+      this.bank = new SampleBank();
+    }
+    this.textures = new TextureCache();
+    this.live = live;
     this.encoder = new Encoder();
     this.coder = new ShapeCoder();
     this.list = quantize([['sheet',0,-1,0,height,0,0,256,0,0,256,1,-1,0,0,0]], 1, width, height);
   }
 
-  frame({ words = new Uint32Array(), origin = 0, pixels }) {
+  frame({ words = new Uint32Array(), origin = 0, pixels, pcm = new Int16Array() }) {
     const [width,height] = this.setup.size;
     if (!(words instanceof Uint32Array) || words.length > 1048576 ||
         !(pixels instanceof Uint16Array) || pixels.length !== width * height ||
         !Number.isInteger(origin) || origin < 0 || origin > 0x3ffffff) throw RangeError('Bad RDP frame');
     const state = { ...this.state };
-    const { shapes, skipped } = predict(words, state, width, height, origin);
+    const { shapes, skipped, draws, modes } = predict(words, state, width, height, origin);
     const s = this.surface, want = new Uint16Array(s.b.length);
     for (let y = 0, i = 0; y < height; y++)
       for (let x = 0; x < width; x++) want[y*s.w+x] = pack(pixels[i++]);
 
-    const encode = (edits, commit = false) => this.encoder.frame({ groups: [edits.filter(Boolean)], list: this.list }, commit);
-    const direct = [repaint([s], 0, want, 0, height)];
-    const baseline = encode(direct).length;
+    const sound = this.bank?.frame(pcm);
+    const encode = (edits, commit = false) => this.encoder.frame({ notes:sound?.notes, groups: [edits.filter(Boolean).concat(sound?.edits ?? [])], list: this.list }, commit);
+    const direct = [this.live ? spans(s,want) : repaint([s], 0, want, 0, height)];
+    const trial = shapes.length && direct[0] && (!this.live || (shapes.length <= 256 && direct[0].colors.length > 128));
+    let baseline = trial || !this.live ? encode(direct).length : null;
     let selected = direct, mismatches = null;
-    if (shapes.length && direct[0]) {
+    if (trial) {
       // Trial runs must not advance either side's dictionary if paint wins.
       const coder = Object.assign(new ShapeCoder(), structuredClone(this.coder));
       const out = new Out(), list = coder.write(out, shapes);
@@ -111,15 +161,25 @@ export class N64Stream {
       mismatches = 0;
       for (let i = 0; i < want.length; i++) if (temp.b[i] !== want[i]) mismatches++;
       // Include padding in repairs: a triangle can extend outside the viewport.
-      const candidate = [{ k: 'shapes', at: 0, bytes: out.b }, repaint([temp], 0, want)];
+      const candidate = [{ k: 'shapes', at: 0, bytes: out.b }, this.live ? spans(temp,want) : repaint([temp], 0, want)];
       if (encode(candidate).length < baseline) {
         selected = candidate;
         this.coder = coder;
       }
     }
+    let copies=0;
+    const cached=this.textures.resolve(draws,s,want);
+    if (cached.edit.copies.length && selected===direct) {
+      const candidate=[cached.edit,spans({b:cached.b},want)];
+      baseline ??= encode(direct).length;
+      if (encode(candidate).length < baseline) {
+        copies=cached.edit.copies.length;
+        selected=candidate;
+      }
+    }
     const packet = encode(selected, true);
     s.b = want;
     this.state = state;
-    return { packet, baseline, predicted: shapes.length, skipped, mismatches, usedShapes: selected !== direct };
+    return { packet, baseline: baseline ?? packet.length, predicted: shapes.length, skipped, mismatches, usedShapes: selected[0]?.k === "shapes", copies, modes };
   }
 }
