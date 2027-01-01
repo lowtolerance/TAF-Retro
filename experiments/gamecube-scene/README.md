@@ -67,6 +67,7 @@ Relay's `tools/scene3-compare.cpp` draws the packets and compares them with Dolp
 | `build.sh`, `dolphin.patch`, `rbi_tap.h`, `rbi_tap.cpp` | Build Dolphin with a tap on its drawing commands |
 | `reader.mjs` | GameCube settings to a plain scene |
 | `encoder.mjs`, `scene.mjs` | Scene to packets, and packets to scene |
+| `swarm.mjs` | Models that move by themselves, for both. Nothing here uses them yet. TAF-Quake does |
 | `live.mjs` | Plays a game live for one caller |
 | `record.sh`, `check.mjs`, `log.mjs` | Tests |
 | `sample/sample.c` | A small GameCube scene to test with. It needs only gcc for PowerPC |
@@ -79,4 +80,4 @@ Movements and sound are shared with the N64, in `../n64-scene`.
 
 ## License
 
-GPL-2.0-or-later, like Dolphin. `encoder.mjs` and `scene.mjs` are MIT.
+GPL-2.0-or-later, like Dolphin. `encoder.mjs`, `scene.mjs` and `swarm.mjs` are MIT.

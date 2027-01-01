@@ -5,6 +5,7 @@
 import { deflateRawSync } from 'node:zlib';
 import { motion, place, step, times, sweep, TURN, GENERAL } from '../n64-scene/scene.js';
 import { NORMAL, COLOR, NODES, COORDS, FIELDS } from './scene.mjs';
+import * as swarms from './swarm.mjs';
 class Out {
   b = [];
   u(v) { while (v > 127) { this.b.push((v % 128) | 128); v = Math.floor(v / 128); } this.b.push(v); }
@@ -23,14 +24,16 @@ function inverse(a) {
 }
 export const KINDS = ['art', 'meshes', 'styles', 'eyes'], BUDGET = { art: 2048, texels: 8 << 20, meshes: 8192, corners: 1 << 20, styles: 2048, eyes: 2048 };
 export class Encoder {
-  constructor({ limit = 0.35, budget = {} } = {}) { Object.assign(this, { limit, budget: { ...BUDGET, ...budget }, clock: 0, back: null, kept: KINDS.map(() => new Map()), known: KINDS.map(() => new Map()), made: KINDS.map(() => 0), held: new Map(), cells: [], nodes: [], draws: [], past: Buffer.alloc(0), sizes: {} }); }
+  constructor({ limit = 0.35, budget = {} } = {}) { Object.assign(this, { limit, budget: { ...BUDGET, ...budget }, clock: 0, back: null, kept: KINDS.map(() => new Map()), known: KINDS.map(() => new Map()), made: KINDS.map(() => 0), held: new Map(), cells: [], nodes: [], draws: [], past: Buffer.alloc(0), sizes: {}, laws: { known: new Map(), next: 0 } }); }
   frame(f) {
     const art = new Out(), shapes = new Out(), bends = new Out(), styles = new Out(), eyes = new Out(), cells = new Out(), list = new Out(), moves = new Out(), count = [0, 0, 0, 0]; let nb = 0, nc = 0; this.clock++;
     const find = (kind, k, size, write) => { let i = this.known[kind].get(k); const kept = this.kept[kind]; if (i === undefined) { this.known[kind].set(k, i = this.made[kind]++); kept.set(i, { k, size, used: 0 }); count[kind]++; write(i); } kept.get(i).used = this.clock; return i; };
     const mesh = m => { if (!m.bounds) box(m); let fresh = false; const i = find(1, m.id, m.tris.length, i => { shape(shapes, m); this.held.set(i, { m: { ...m }, before: null }); fresh = true; }); if (!fresh && this.held.get(i).m.rev !== m.rev) nb += edit(bends, i, this.held.get(i), m); return i; };
+    // Swarms move on both ends whether or not they are drawn, so all of them are named in every picture. One the client has not met is sent whole.
+    const swarm = new Out(); if (f.swarms?.length) { const q = f.swarms.map(s => { const n = this.made[1], id = mesh(s.mesh); return this.made[1] > n ? { id, births: s.mesh.swarm.all(), fixes: [] } : { id, births: s.births, fixes: s.fixes }; }); if (q.some(s => s.births.length || s.fixes.length)) swarms.write(swarm, q, this.laws); }
     const now = f.draws.map(d => {
       const k = (d.eye.k ??= d.eye.P.join() + '/' + d.eye.view.join());
-      return { style: find(2, d.style, 0, () => styles.text(d.style)), mesh: mesh(d.mesh), tex: d.art.map(t => (t ? find(0, t.id, t.w * t.h, () => picture(art, t)) + 1 : 0)), colors: d.colors, eye: find(3, k, 0, () => { d.eye.P.forEach(v => eyes.f(v)); d.eye.view.forEach(v => eyes.f(v)); }), want: d.mats, bounds: d.mesh.bounds, P: d.eye.P, view: d.eye.view, cells: [d.lamps, d.paths] };
+      return { style: find(2, d.style, 0, () => styles.text(d.style)), mesh: mesh(d.mesh), tex: d.art.map(t => (t ? find(0, t.id, t.w * t.h, () => picture(art, t)) + 1 : 0)), colors: d.colors, eye: find(3, k, 0, () => { d.eye.P.forEach(v => eyes.f(v)); d.eye.view.forEach(v => eyes.f(v)); }), want: d.mats, bounds: d.mesh.bounds, P: d.eye.P, view: d.eye.view, cells: [d.lamps, d.paths], hide: d.hide ?? [] };
     });
     // Line the drawing list up with the last one.
     const old = this.draws, key = q => (q.key ??= q.style + '/' + q.mesh + '/' + q.tex), pairs = [], runs = []; let i = 0, j = 0;
@@ -45,16 +48,16 @@ export class Encoder {
     for (const [o, q] of pairs) q.nodes = q.want.map((m, x) => { const k = what(m), n = o?.nodes?.[x]; if (n !== undefined && this.nodes[n] && (!claimed.has(n) || claimed.get(n) === k)) { if (!claimed.has(n)) { claimed.set(n, k); if (!byWhat.has(k)) byWhat.set(k, n); } return n; } return [k, m]; });
     for (const [, q] of pairs) q.nodes = q.nodes.map(n => { if (typeof n === 'number') return n; const [k, m] = n; let v = byWhat.get(k); if (v === undefined) { v = free(); claimed.set(v, k); byWhat.set(k, v); fresh.push([v, m]); } return v; });
     this.place(pairs, (n, v) => { cells.u(n); cells.u(v.length); v.forEach(x => cells.f(x)); nc++; });
-    const change = (o, q) => { let m = 0; const b = new Out(); FIELDS.forEach((k, x) => { if (Array.isArray(q[k]) ? !same(q[k], o?.[k] ?? []) : q[k] !== (o?.[k] ?? 0)) m |= 1 << x; }); b.u(m); if (m & 1) { b.u(q.colors.length); q.colors.forEach((v, x) => b.s(v - (o?.colors[x] ?? 0))); } if (m & 2) b.u(q.eye); for (const [x, k] of [[4, 'nodes'], [8, 'lamps'], [16, 'paths']]) if (m & x) b.list(q[k]); return m ? b.b : null; };
+    const change = (o, q) => { let m = 0; const b = new Out(); FIELDS.forEach((k, x) => { if (Array.isArray(q[k]) ? !same(q[k], o?.[k] ?? []) : q[k] !== (o?.[k] ?? 0)) m |= 1 << x; }); b.u(m); if (m & 1) { b.u(q.colors.length); q.colors.forEach((v, x) => b.s(v - (o?.colors[x] ?? 0))); } if (m & 2) b.u(q.eye); for (const [x, k] of [[4, 'nodes'], [8, 'lamps'], [16, 'paths'], [32, 'hide']]) if (m & x) b.list(q[k]); return m ? b.b : null; };
     const from = new Map(pairs.map(([o, q]) => [q, o])), into = b => { for (const c of b) list.b.push(c); };
     for (const [k, v] of runs) { list.u(v.length * 4 + k); if (k === 2) for (const q of v) { list.u(q.style); list.u(q.mesh); list.list(q.tex); into(change(null, q) ?? [0]); } } list.u(3);
     const edits = []; now.forEach((q, n) => { const o = from.get(q); if (o) { const b = change(o, q); if (b) edits.push([n, b]); } });
     list.u(edits.length); let last = -1; for (const [n, b] of edits) { list.u(n - last - 1); last = n; into(b); }
     this.move(moves, now, fresh); this.draws = now; sweep(now, this.nodes);
-    const gone = this.retire(), head = new Out(), sky = f.back !== this.back; head.u((gone ? 1 : 0) | (sky ? 2 : 0)); if (gone) for (const c of gone) head.b.push(c); if (sky) head.word(this.back = f.back);
-    const num = v => { const o = new Out(); o.u(v); return Buffer.from(o.b); }, parts = [head.b, num(count[0]), art.b, num(count[1]), shapes.b, num(nb), bends.b, num(count[2]), styles.b, num(count[3]), eyes.b, num(nc), cells.b, list.b, moves.b], all = Buffer.concat(parts.map(b => (Buffer.isBuffer(b) ? b : Buffer.from(b))));
+    const gone = this.retire(), head = new Out(), sky = f.back !== this.back; head.u((gone ? 1 : 0) | (sky ? 2 : 0) | (swarm.b.length ? 4 : 0)); if (gone) for (const c of gone) head.b.push(c); if (sky) head.word(this.back = f.back);
+    const num = v => { const o = new Out(); o.u(v); return Buffer.from(o.b); }, parts = [head.b, num(count[0]), art.b, num(count[1]), shapes.b, num(nb), bends.b, swarm.b, num(count[2]), styles.b, num(count[3]), eyes.b, num(nc), cells.b, list.b, moves.b], all = Buffer.concat(parts.map(b => (Buffer.isBuffer(b) ? b : Buffer.from(b))));
     const packet = deflateRawSync(all, this.past.length ? { dictionary: this.past, level: this.level ?? 9, memLevel: 9 } : { level: this.level ?? 9, memLevel: 9 }); this.past = Buffer.concat([this.past, all]).subarray(-32768);
-    if (this.measure) for (const [k, v] of Object.entries({ art, shapes, bends, styles, eyes, cells, list, moves })) this.sizes[k] = (this.sizes[k] ?? 0) + (v.b.length > 1 ? deflateRawSync(Buffer.from(v.b), { level: 9 }).length : 0);
+    if (this.measure) for (const [k, v] of Object.entries({ art, shapes, bends, swarm, styles, eyes, cells, list, moves })) this.sizes[k] = (this.sizes[k] ?? 0) + (v.b.length > 1 ? deflateRawSync(Buffer.from(v.b), { level: 9 }).length : 0);
     return packet;
   }
   // Lamps and coordinate matrices live in numbered cells. Equal ones share a cell, and one that changed keeps its number.
@@ -123,6 +126,7 @@ function wrong(j, M, most = Infinity) {
 function run(o, a, k) { for (let c = 0; c < k; c++) for (let i = c, last = 0; i < a.length; i += k) { o.s(a[i] - last); last = a[i]; } }
 function planes(o, a, k, b) { for (let c = 0; c < k; c++) for (let i = c; i < a.length; i += k) o.b.push((a[i] - (b ? b[i] : 0)) & 255); }
 function shape(o, m) {
+  if (m.swarm) { swarms.shape(o, m); return; }
   o.u(m.n); o.u(m.has); o.s(m.exp); run(o, m.pos, 3); if (m.has & NORMAL) planes(o, m.normal, 3); for (let j = 0; j < 2; j++) if (m.has & (COLOR << j)) planes(o, m.colors[j], 4); if (m.has & NODES) for (const v of m.node) o.b.push(v);
   for (let j = 0; j < 8; j++) if (m.has & (COORDS << j)) { o.s(m.uvexp[j]); run(o, m.coords[j], 2); } o.u(m.tris.length / 3); let last = 0; for (const t of m.tris) { o.s(t - last); last = t; }
 }

@@ -6,16 +6,19 @@ A client advertises `SCENE3`. The setup is `{"setup":{"scene":3,"size":[640,480]
 
 `u` is an unsigned number, 7 bits to a byte, low bits first. `s` is a signed one: 0, -1, 1, -2 and so on. `f` is a little-endian float and `word` four bytes, high first. Packets are raw Deflate, with the last 32 KB as the dictionary.
 
+A client that also advertises `SWARM1` takes the two additions marked with it: models that move by themselves, and triangles left out of a call. Packets that use neither are as before, byte for byte.
+
 ## Packet
 
 | Part | Contents |
 | --- | --- |
-| Flags | u. Bit 1: things to forget follow. Bit 2: a new background follows |
+| Flags | u. Bit 1: things to forget follow. Bit 2: a new background follows. Bit 4, `SWARM1`: swarm changes follow |
 | Forget | Artwork, models, styles and views, each a count and then ascending numbers as differences |
 | Background | word, red first. Every picture starts from it |
 | Artwork | As in SCENE2. Its wrapping is 0, because styles carry that |
 | Models | Below |
 | Model edits | Below |
+| Swarm changes | Below |
 | Styles | A count, then each as a length and JSON |
 | Views | A count, then 16 f of projection and 6 f: scale x and y, center x and y, and scale and offset of depth |
 | Cells | A count, then each: u cell, u count, and that many f. A lamp takes 16 and a coordinate matrix 12 |
@@ -29,10 +32,29 @@ A client advertises `SCENE3`. The setup is `{"setup":{"scene":3,"size":[640,480]
 | 1 | Fixed colors: a count up to 48, then s differences from before. Numbers left out are 0. First four registers, then four constants, then ambient and own color for both channels, each red, green, blue, alpha |
 | 2 | View, u |
 | 4, 8, 16 | Matrices, lamps and coordinate matrices: a count, then numbers |
+| 32 | `SWARM1`. Triangles to leave out: a count of numbers, then how many to draw, how many to skip, and so on |
 
 **Model:** u corner count, u what it has, s power of two for places, then lists. Places, x for all corners, then y, then z, as s differences. Bit 1: directions, three signed bytes, one axis at a time. Bits 2 and 4: first and second color, one channel at a time. Bit 8: a byte a corner for its matrix. Bits 16 to 2048: coordinates, each with s power of two and then two lists of s differences. Last a u triangle count and every corner number as an s difference.
 
 **Model edit:** u model, u what changes. 1 places, as the difference from where the last step would carry them. 2 directions, 4 and 8 colors, as bytes to add. 16 to 2048 coordinates, as s to add.
+
+## Swarms
+
+`SWARM1`. For sparks, smoke, blood, rain: many small triangles that move by themselves. The server says once where a dot starts, how fast it goes and which law it follows. The client does the rest, and the server speaks up only when the real thing strays.
+
+**Model:** u how many dots it can hold, up to 16,384, then u 4096, which marks a swarm. s power of two for places, s power of two for coordinates, six s of coordinates for the three corners, and 12 f for the sides. A side leads from the first corner to another as the eye sees it: x, y and z, each as so much and so much more for each unit of distance. It is drawn with one matrix. Its corner color is the dot's.
+
+**Every packet moves every swarm one step**, drawn or not, before anything in the packet counts. All of it is whole numbers, so both ends stay exactly alike. Places and speeds count in 256ths of the model's unit. For each axis: place += speed, then speed += floor(speed × grow / 65536) + pull, held within ±2^30. Age goes up by one. A dot is gone when its law's colors run out, or beyond 2^27 units.
+
+**Changes**, in this order:
+
+| Part | Contents |
+| --- | --- |
+| Laws | A count, then each: u number below 4,096, three s grow, three s pull, and a u count up to 64 of colors, each a word and u steps. 0 steps means for good, and only the last may say so. Dots keep the law they were given if its number is used again |
+| Corrections | A count, then each: u model, u how many dots, then one list after another: places in the swarm as u gaps, u what (1 move, 2 change speed, 4 new law, 8 end), moves as s in units with all x first, speeds as s, and for each new law u number and u age |
+| Births | A count, then each: u model, u law, u exact, u power of two for places and one for speeds, three s for a middle, and u how many dots. Then lists: places in the swarm as u gaps, u ages, offsets from the middle as s with all x first, and speeds as s. With exact set, places count in 256ths of a unit |
+
+To bring in someone who joins late, send the model and then every living dot as an exact birth.
 
 ## Style
 
