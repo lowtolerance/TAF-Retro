@@ -1,5 +1,6 @@
 // Host side only. The WebAssembly cores expose an RGB565 picture, so send RBI
 // surface copies, fills and changed spans. No ROM or save data reaches Relay.
+import { liveAudio } from './rbi-audio.js';
 import { crc32 } from 'node:zlib';
 import { Encoder, quantize, repaint, terminal } from '@lowtolerance/rbi';
 
@@ -9,12 +10,12 @@ const colors = Array.from({ length: 65536 }, (_, c) => {
   return (r << 3 | r >> 2) << 16 | (g << 2 | g >> 4) << 8 | (b << 3 | b >> 2);
 });
 
-function surface(w, h, now, state) {
+function surface(w, h, now, state, audio) {
   const size = [w, h], session = nextSession = (nextSession + 1) >>> 0 || 1;
-  const setup = { size, colors, surfaces: [size] };
+  const setup = { size, colors, surfaces: [size], ...audio?.setup };
   const list = quantize([['sheet', 0, -1, 0, h, 0, 0, 256, 0, 0, 256, 0, -1, 0, 0, 0]], 1, w, h);
   return {
-    w, h, session, list, encoder: new Encoder(), ready: false, sequence: 0, since: now,
+    w, h, session, list, audio, encoder: new Encoder(), ready: false, sequence: 0, since: now,
     setup: terminal.setup(setup, [], session),
     surfaces: [{ w, h, b: new Uint16Array(w * h) }], want: new Uint16Array(w * h),
     bgra: state ? Buffer.alloc(w * h * 4) : null,
@@ -38,11 +39,12 @@ function snapshot(s, frameNumber, pad) {
  * every accepted message in order. Let the existing Pace decide when to
  * sample the core, before encoding anything with a rolling dictionary.
  */
-export function createRbi({ send, state = false, clock = () => performance.now() }) {
+export function createRbi({ send, state = false, Opus, fallback, clock = () => performance.now() }) {
   let scene = null, disabled = false, failed = 0;
   const emit = (kind, data) => send({ kind, data, session: scene.session, sequence: scene.sequence });
   function end() {
     if (!scene) return;
+    scene.audio?.stop();
     emit('end', terminal.end(scene.session));
     scene = null;
   }
@@ -68,7 +70,12 @@ export function createRbi({ send, state = false, clock = () => performance.now()
     }
     if (scene && (w !== scene.w || h !== scene.h || scene.sequence === 0xffffffff)) end();
     if (!scene) {
-      scene = surface(w, h, clock(), state);
+      let stream;
+      if (Opus) {
+        try { stream = liveAudio(Opus); }
+        catch { Opus = null; } // A codec failure must not stop gameplay.
+      }
+      scene = surface(w, h, clock(), state, stream);
       emit('setup', scene.setup);
       return 'pending';
     }
@@ -83,12 +90,24 @@ export function createRbi({ send, state = false, clock = () => performance.now()
       s.want.set(pixels.subarray(start, start + w), row * w);
     }
     const edit = repaint(s.surfaces, 0, s.want);
-    const packet = s.encoder.frame({ groups: [edit ? [edit] : []], list: s.list });
+    const edits = edit ? [edit] : [];
+    let notes;
+    try { notes = s.audio?.drain(edits); }
+    catch { Opus = null; end(); return false; }
+    const packet = s.encoder.frame({ groups: [edits], list: s.list, notes });
     const info = state ? snapshot(s, frameNumber, pad) : undefined;
     emit('frame', terminal.frame(packet, s.session, ++s.sequence, info));
     s.surfaces[0].b.set(s.want);
     if (s.sequence >= 120) failed = 0;
     return 'frame';
   }
-  return { present, reply, end, disable() { disabled = true; end(); } };
+  const audio = Opus ? {
+    push(samples, hz) {
+      if (scene?.audio) {
+        if (scene.ready) scene.audio.push(samples, hz);
+      } else fallback?.push(samples, hz);
+    },
+    stop() { fallback?.stop?.(); if (scene?.audio) end(); },
+  } : null;
+  return { present, reply, end, audio, disable() { disabled = true; end(); } };
 }

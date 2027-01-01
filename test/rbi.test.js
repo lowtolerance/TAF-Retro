@@ -19,7 +19,7 @@ const answer = (session, code = 'A', seq = 0) => '\x1b_RBI1;' + code + ';' + ses
 
 // Independent consumer. Validate APC ordering, checksums, dictionary continuity
 // and the pixels reconstructed from each packet, including unchanged frames.
-function unpack({ kind, session, sequence, data }) {
+function unpack({ kind, session, sequence, data }, decodeAudio) {
   const chunks = data.split('\x1b\\');
   assert.equal(chunks.pop(), '');
   let prefix = '', encoded = '';
@@ -41,7 +41,7 @@ function unpack({ kind, session, sequence, data }) {
     const { setup, colorDeltas, images } = JSON.parse(inflateSync(body));
     let c = 0;
     if (colorDeltas) setup.colors = colorDeltas.map(d => c += d);
-    return new Engine(setup, images);
+    return new Engine(setup, images, decodeAudio);
   }
   if (prefix.startsWith('RBI1;F;')) return { packet: body };
   assert.match(prefix, /^RBI1;K;/);
@@ -175,4 +175,55 @@ rbiTest('the stock door launches a catalog game, applies real pad input, recover
     child.on('message', m => { try { check(m); } catch (error) { reject(error); } });
     done.then(() => reject(new Error('Door exited early')), reject);
   });
+});
+
+const Opus = await import('opusscript').then(m => m.default, error => {
+  if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error;
+});
+rbiTest('live mono Opus streams bounded PCM and discards old audio on reset and stop', { skip: !Opus }, t => {
+  const sent = [], frame = source();
+  const rbi = createRbi({ send: message => sent.push(message), Opus });
+  t.after(() => rbi.end());
+  const show = () => rbi.present(frame, area, 1, 0);
+  function start() {
+    assert.equal(show(), 'pending');
+    const setup = sent.at(-1);
+    const decoder = new Opus(48000, 1, Opus.Application.AUDIO);
+    t.after(() => decoder.delete());
+    const engine = unpack(setup, bytes => {
+      const pcm = decoder.decode(Buffer.from(bytes));
+      return new Int16Array(pcm.buffer, pcm.byteOffset, pcm.byteLength / 2);
+    });
+    assert.equal(engine.stream.sides, 1);
+    assert.equal(engine.stream.rate, 48000);
+    assert.ok(rbi.reply(answer(setup.session)));
+    return () => {
+      assert.equal(show(), 'frame');
+      return engine.frame(unpack(sent.at(-1)).packet).samples;
+    };
+  }
+  const silence = new Int16Array(1920), pulse = new Int16Array(1920);
+  pulse[128] = pulse[129] = 22000;
+  const read = start();
+  rbi.audio.push(silence, 48000);
+  assert.deepEqual(read(), silence);
+  rbi.audio.push(pulse.subarray(0, 960), 48000);
+  assert.equal(read().length, 0);
+  rbi.audio.push(pulse.subarray(960), 48000);
+  const samples = read();
+  assert.equal(samples.length, 1920);
+  assert.ok(samples.some(v => Math.abs(v) > 100));
+  for (let i = 0; i < samples.length; i += 2) assert.equal(samples[i], samples[i + 1]);
+  rbi.audio.push(new Int16Array(2 * 44100), 44100);
+  assert.equal(read().length, 2 * 6 * 960);
+  rbi.audio.push(pulse, 48000);
+  assert.ok(rbi.reply(answer(sent.at(-1).session, 'N')));
+  const fresh = start();
+  assert.equal(fresh().length, 0);
+  rbi.audio.push(new Int16Array(2 * 882), 44100);
+  assert.deepEqual(fresh(), silence);
+  rbi.audio.push(pulse, 48000);
+  rbi.audio.stop(); rbi.audio.stop();
+  assert.equal(sent.at(-1).kind, 'end');
+  assert.equal(start()().length, 0);
 });

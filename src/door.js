@@ -5,6 +5,7 @@
 // From the board, each with the caller's id:
 //   { t: 'open', id, cols, rows, saves, colors?, blocks?, sound? }   colors: 16 for classic terminals
 //   Optional open fields: gameId (catalog ID), rbi:true after negotiation, rbiState:true for diagnostics.
+//   rbiAudio:true grants live mono Opus in RBI frames when the optional codec is installed.
 //   { t: 'rbi', id, data }              one complete ready/reset APC from Relay
 //   { t: 'rbiOff', id }                 withdraw the display grant
 //   { t: 'key', id, key }                a TAF key event, from a terminal that reports presses only
@@ -39,7 +40,7 @@ const callers = new Map(), free = scan(GAMES).filter(g => g.source), ids = new S
 const games = [...free, ...process.env.RETRO_GAMES ? scan(process.env.RETRO_GAMES).filter(g => !ids.has(g.id)) : []];
 const send = message => { if (process.connected) process.send(message, () => {}); };
 
-async function open({ id, cols, rows, saves, colors, blocks, sound, gameId, rbi, rbiState }) {
+async function open({ id, cols, rows, saves, colors, blocks, sound, gameId, rbi, rbiState, rbiAudio }) {
   if (callers.has(id)) return;
   const transport = new MemoryTransport({ cols, rows, cells: true }), keyboard = new Keyboard();
   const link = { busy: false, heard: 0, since: 0, probe: () => send({ t: 'probe', id }) };
@@ -65,10 +66,12 @@ async function open({ id, cols, rows, saves, colors, blocks, sound, gameId, rbi,
     // Keep the Node-only encoder out of the browser and ordinary ANSI calls.
     try {
       const { createRbi } = await import('./rbi.js');
-      if (!caller.revoked) services.rbi = caller.rbi = createRbi({ state: rbiState === true, send(message) {
+      const Opus = rbiAudio === true ? await import('opusscript').then(m => m.default, () => null) : null;
+      if (!caller.revoked) services.rbi = caller.rbi = createRbi({ state: rbiState === true, Opus, fallback: services.sound, send(message) {
         if (message.kind === 'frame') { link.busy = true; link.since = performance.now(); }
         send({ t: 'rbi', id, ...message });
       } });
+      if (caller.rbi?.audio) services.sound = caller.rbi.audio;
     } catch { /* Optional encoder unavailable. Use the existing cell renderer. */ }
   }
   let end;

@@ -139,7 +139,7 @@ export async function playGame(ui, { game, rom, module, storage, settings, clock
     if (name === 'f') { speed = speed === 1 ? 4 : 1; return; }
     if (name === 'v') { settings.view = choose(VIEWS, settings.view, 1); surface.reset(); say(settings.view === 'whole' ? 'Whole picture' : `Closer: ${settings.view}`); return; }
     if (name === 'g') { settings.light = settings.light % 5 + 1; say(`Brightness ${settings.light}`); return; }
-    if (name === 'm' && sound) { settings.mute = !settings.mute; say(settings.mute ? 'Sound off' : 'Sound on'); return; }
+    if (name === 'm' && sound) { settings.mute = !settings.mute; if (settings.mute) rbi?.audio?.stop(); say(settings.mute ? 'Sound off' : 'Sound on'); return; }
     const bit = KEYS.get(name);
     if (!bit) return;
     if (isDown) { down.add(name); return; }
