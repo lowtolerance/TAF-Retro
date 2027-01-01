@@ -19,7 +19,7 @@ Picture only. "Scenes" is how often the game itself draws.
 - The same screen in `../n64-stream` took about 8,100 bytes a frame with sound, or 330 to 470 KB a second live.
 - Both halves hold the same scene after every packet. `check.mjs` fails if they do not.
 - Against the emulator at 320 by 237, the median difference is 24 dB in Training and 30 dB in Corneria. Most of it is the console's dithering and hard edges.
-- Sound would add about 4 KB a second as stereo Opus. It is not in the packets.
+- Sound adds about 4 KB a second as stereo Opus in live play. Recorded packets leave it out.
 
 ## How it works
 
@@ -36,7 +36,6 @@ Picture only. "Scenes" is how often the game itself draws.
 - Games that draw into memory with the processor, or use the finished picture as a texture.
 - Antialiased edges. The web client assumes a 320 by 240 picture, so it shows a corner of games that draw at 640 by 480, such as Goose64. Live play in Relay handles both.
 - `reader.mjs` trusts its input, and so does `scene.js`. Relay's own client checks everything.
-- Sound in live play.
 
 ## Play live
 
@@ -52,8 +51,12 @@ Goose64 ran at its full 30 scenes a second and 6 KB a second for 40 seconds. A k
 | --- | ---: | ---: | ---: |
 | Star Fox 64, menus and Training, 80 seconds | 29.5 | 11.7 | 33 and 58 ms |
 | Star Fox 64, map, briefing and Corneria, 120 seconds | 28.6 | 45.6 | 44 and 81 ms |
+| The first run, with sound | 29.5 | 18.2 | 33 and 59 ms |
+| The second run, with sound | 28.1 | 52.4 | 54 and 98 ms |
 
-Neither run skipped a scene or started again. Start the host from the folder that holds `core`.
+Sound needs `npm install opusscript@0.1.1` in this folder or above it. Set `SOUND=0` to leave it out, or to another number of bits a second. The default is 32000. Against the emulator it is within about 1 dB in five bands from 60 Hz to 14 kHz. Each run with sound ran dry twice, for under 30 ms together.
+
+No run skipped a scene or started again. Start the host from the folder that holds `core`.
 
 Artwork unused for longest is now retired, so a long game cannot fill the client's memory. Packets that retire nothing are unchanged.
 
@@ -74,5 +77,6 @@ Logs, packets and pages hold artwork and sound from the game. Keep them private.
 | `reader.mjs` | server | Drawing commands to scene |
 | `encoder.mjs` | server | Scene to packets |
 | `live.mjs` | server | Plays a game live for one caller |
+| `sound.mjs` | server | The emulator's sound to Opus |
 | `scene.js`, `view.js` | client | Packets to scene, scene to screen |
 | `check.mjs`, `render.mjs` | tests | Same scene on both sides, and how close the picture is |

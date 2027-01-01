@@ -98,3 +98,9 @@ export class Scene {
     return { ...o, mesh: d.mesh, P: this.eyes[d.eye].P, view: this.eyes[d.eye].view, mats: d.nodes.map(n => this.nodes[n]), lights: d.lamp != null ? this.lamps[d.lamp] : null };
   }
 }
+// With sound on, each packet starts with the Opus pieces that go with it. The scene after them may be missing, which leaves the picture alone.
+export function join(pieces, packet = new Uint8Array(0)) {
+  const head = [], u = v => { while (v > 127) { head.push((v & 127) | 128); v >>>= 7; } head.push(v); }; u(pieces.length); for (const p of pieces) { u(p.length); for (const b of p) head.push(b); }
+  const o = new Uint8Array(Math.max(2, head.length + packet.length)); o.set(head); o.set(packet, head.length); return o;
+}
+export function split(b) { const r = new In(b), pieces = Array.from({ length: r.u() }, () => r.bytes(r.u())); return { pieces, packet: b.length - r.i > 1 ? b.subarray(r.i) : null }; }

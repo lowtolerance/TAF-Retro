@@ -28,7 +28,7 @@ export class Encoder {
     const find = (kind, map, k, size, write) => { let i = map.get(k); const kept = this.kept[kind]; if (i === undefined) { map.set(k, i = this.made[kind]++); kept.set(i, { k, size, used: 0 }); write(); } kept.get(i).used = this.clock; return i; };
     const style = o => { const k = JSON.stringify(o); return find(2, this.styles, k, 0, () => { styles.text(k); ny++; }); };
     const texture = t => { if (!t) return -1; return find(0, this.textures, t.id, t.w * t.h, () => { picture(art, t); na++; }); };
-    const mesh = m => find(1, this.meshes, m.id, m.tris.length, () => { shape(shapes, m); ns++; box(m); });
+    const mesh = m => { if (!m.bounds) box(m); return find(1, this.meshes, m.id, m.tris.length, () => { shape(shapes, m); ns++; }); };
     // Runs of single dots become one cloud.
     const now = []; let dots = null;
     const dot = d => d.rect && !d.uv && d.rect[2] - d.rect[0] === 1 && d.rect[3] - d.rect[1] === 1 && d.s.how === 'solid';

@@ -2,7 +2,8 @@
 // Runs an N64 program in ParaLLEl-N64 and logs what it asks the graphics chip to draw: main memory as each graphics task starts.
 // Also logs the finished picture and the sound, for comparison. Usage: tap rom keys.txt ticks out.log
 // Live: tap rom - 0 -. Each request on standard input is three numbers: buttons, stick x and y in two halves, ticks to run.
-// The graphics tasks follow on standard output, then an 'E' with the tick and the gamma setting. Pictures and sound are left out.
+// The graphics tasks follow on standard output, then an 'E' with the tick and the gamma setting.
+// Sound comes as 'S': the rate as a float, then stereo samples. Pictures are left out.
 // keys.txt holds "tick buttons stickx sticky" lines, each lasting until the next.
 #include <libretro.h>
 #include <stdio.h>
@@ -13,7 +14,7 @@
 enum { PAGE = 4096, PAGES = 2048 };
 static FILE *out;
 static uint8_t seen[PAGES * PAGE], known[PAGES];
-static uint32_t origin, tick, pad, gamma_on; static int sx, sy, every = 2, live;
+static uint32_t origin, tick, pad, gamma_on; static int sx, sy, every = 2, live; static float rate = 32040;
 static void put(char k, uint32_t n) { fputc(k, out); fwrite(&n, 4, 1, out); }
 // Unused taps from the shared core patch.
 void rbi_cmd(const uint32_t *p, unsigned n) { (void)p; (void)n; }
@@ -51,6 +52,7 @@ static bool env(unsigned c, void *data) {
       for (unsigned i = 0; i < 4; i++) if (!strcmp(v->key, set[i][0])) v->value = set[i][1];
       return v->value != NULL;
     }
+    case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO: rate = ((struct retro_system_av_info *)data)->timing.sample_rate; return true;
     case RETRO_ENVIRONMENT_GET_CAN_DUPE: *(bool *)data = true; return true;
   }
   return false;
@@ -66,7 +68,7 @@ static void video(const void *data, unsigned w, unsigned h, size_t pitch) {
   put('V', 16 + w * h * 3); uint32_t q[] = { tick, origin, w, h | gamma_on << 31 }; fwrite(q, 4, 4, out);
   for (unsigned y = 0; y < h; y++) { const uint32_t *r = (const void *)((const char *)data + y * pitch); for (unsigned x = 0; x < w; x++) { uint8_t c[] = { r[x] >> 16, r[x] >> 8, r[x] }; fwrite(c, 1, 3, out); } }
 }
-static size_t batch(const int16_t *a, size_t n) { (void)a; return n; }
+static size_t batch(const int16_t *a, size_t n) { if (live && n) { put('S', 4 + n * 4); fwrite(&rate, 4, 1, out); fwrite(a, 4, n, out); } return n; }
 static void sample(int16_t l, int16_t r) { (void)l; (void)r; }
 int main(int argc, char **argv) {
   if (argc < 5) return 1;
