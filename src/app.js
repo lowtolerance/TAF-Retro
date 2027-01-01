@@ -180,6 +180,10 @@ export function createRetro({ games, core, storage, clock = () => performance.no
       if (name === ' ' || name === 'x' || name === 'k') return picked() && play(picked());
     }
 
+    // Hosts can select only a game already available to this caller.
+    const initial = ui.services.gameId && all.find(g => g.id === ui.services.gameId);
+    if (initial && await play(initial) === 'left') return { reason: 'left' };
+
     let shown = -Infinity;
     for (;;) {
       const now = clock();

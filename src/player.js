@@ -33,7 +33,7 @@ export const names = game => ({ battery: `${game.id}.srm`, last: `${game.id}.las
  * Returns { reason: 'back' | 'left', seconds }.
  */
 export async function playGame(ui, { game, rom, module, storage, settings, clock = () => performance.now(), pace }) {
-  const { keyboard, sound, link, colors, stats, paints = 30 } = ui.services, classic = colors === 16, ink = inks(classic);
+  const { keyboard, sound, link, rbi, colors, stats, paints = 30 } = ui.services, classic = colors === 16, ink = inks(classic);
   const system = SYSTEMS[game.system], KEYS = keysFor(system), plain = game.system === 'gb', files = names(game);
   const shades = () => plain ? SHADES[settings.shades % SHADES.length].options : {};
   const core = new Core({ module, rom, name: nameFor(game), options: { ...system.options, ...shades(), ...game.options } });
@@ -79,8 +79,10 @@ export async function playGame(ui, { game, rom, module, storage, settings, clock
     if (bits & PAD.up && bits & PAD.down) bits &= ~(PAD.up | PAD.down);
     return bits;
   }
+  let appliedPad = 0, appliedFrame = core.frames;
   function step(bits) {
     if (!core.run(bits, pads())) return;
+    appliedPad = bits; appliedFrame = core.frames;
     const f = core.frame, to = turn ^= 1;
     if (frames[to]?.pixels.length !== f.pixels.length) frames[to] = { ...f, pixels: f.pixels.slice() }; else { frames[to].pixels.set(f.pixels); Object.assign(frames[to], { width: f.width, height: f.height, pitch: f.pitch }); }
   }
@@ -155,15 +157,25 @@ export async function playGame(ui, { game, rom, module, storage, settings, clock
 
   function paint() {
     const { screen: s } = ui, frame = frames[turn] ?? core.frame;
+    if (toast && clock() > toast.until) toast = null;
+    const note = rewinding ? 'Rewinding' : toast?.text ?? (speed > 1 ? `${speed}x` : '');
+    ui.services.note?.(menu || help ? '' : note);
+    // Dialogs and settings that change native colors still use the cell renderer.
+    if (rbi && frame && !menu && !help && (!note || ui.services.note) && settings.light === 2) {
+      const crop = cropFor(system, frame, { w: ui.cols, h: ui.rows }, settings.view);
+      const sent = rbi.present(frame, crop, appliedFrame, appliedPad);
+      if (sent) {
+        if (sent === 'frame') pace.sent();
+        return;
+      }
+    }
+    rbi?.end();
     s.clear({ bg: ink.dark });
     if (frame) {
       const full = { x: 0, y: 0, w: ui.cols, h: ui.rows }, area = settings.view === 'whole' ? fit(ui.cols, ui.rows, system.shape, frame.width, system.slack) : full, crop = cropFor(system, frame, area, settings.view);
       if (area.x > 0 && !classic) s.fill(0, 0, ui.cols, ui.rows, ' ', { bg: ink.dark });
       surface.draw(s, { ...frame, before: paints < 50 && frames[turn ^ 1]?.pixels, crop }, area, { blocks: settings.blocks, classic, quality: pace.quality, gamma: 0.7 + settings.light * 0.15 });
     }
-    if (toast && clock() > toast.until) toast = null;
-    const note = rewinding ? 'Rewinding' : toast?.text ?? (speed > 1 ? `${speed}x` : '');
-    ui.services.note?.(menu || help ? '' : note);
     if (note && !ui.services.note && !menu && !help) s.put(1, ui.rows - 1, ` ${note} `, { fg: ink.lit, bg: ink.red });
     if (menu) panel(s, [{ text: game.title, title: true }, { text: '', title: true }, ...rows().map((r, i) => ({ ...r, on: i === menu.at }))], ink, { wide: 38, foot: 'arrows, Enter, Esc' });
     if (help) panel(s, helpFor(system), ink, { wide: 38, foot: 'any key' });
@@ -205,7 +217,7 @@ export async function playGame(ui, { game, rom, module, storage, settings, clock
       if (end) return { reason: end, seconds };
     }
   } finally { // also when the line drops
-    sound?.stop?.(); ui.services.note?.('');
+    rbi?.end(); sound?.stop?.(); ui.services.note?.('');
     try { keep(); storage.write(files.last, core.save()); } catch {}
   }
 }

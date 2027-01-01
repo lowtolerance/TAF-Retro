@@ -4,6 +4,9 @@
 //
 // From the board, each with the caller's id:
 //   { t: 'open', id, cols, rows, saves, colors?, blocks?, sound? }   colors: 16 for classic terminals
+//   Optional open fields: gameId (catalog ID), rbi:true after negotiation, rbiState:true for diagnostics.
+//   { t: 'rbi', id, data }              one complete ready/reset APC from Relay
+//   { t: 'rbiOff', id }                 withdraw the display grant
 //   { t: 'key', id, key }                a TAF key event, from a terminal that reports presses only
 //   { t: 'press', id, name, down }       a key going down or up, where the terminal can tell
 //   { t: 'resize', id, cols, rows }
@@ -13,6 +16,7 @@
 // To the board:
 //   { t: 'ready' }
 //   { t: 'frame', id, cols, rows, ch, fg, bg, at }   ch holds code points, 0 for the rest of a wide one
+//   { t: 'rbi', id, kind, data, session, sequence }  send data verbatim. Reply 'shown' for kind 'frame'.
 //   { t: 'probe', id }                   ask the terminal to answer once it has drawn everything so far
 //   { t: 'stream', id, rate, data }      the next piece of sound: one channel, mu-law, a byte a sample
 //   { t: 'end', id, reason, error? }     'left', 'closed' or 'error'
@@ -35,7 +39,7 @@ const callers = new Map(), free = scan(GAMES).filter(g => g.source), ids = new S
 const games = [...free, ...process.env.RETRO_GAMES ? scan(process.env.RETRO_GAMES).filter(g => !ids.has(g.id)) : []];
 const send = message => { if (process.connected) process.send(message, () => {}); };
 
-async function open({ id, cols, rows, saves, colors, blocks, sound }) {
+async function open({ id, cols, rows, saves, colors, blocks, sound, gameId, rbi, rbiState }) {
   if (callers.has(id)) return;
   const transport = new MemoryTransport({ cols, rows, cells: true }), keyboard = new Keyboard();
   const link = { busy: false, heard: 0, since: 0, probe: () => send({ t: 'probe', id }) };
@@ -53,8 +57,20 @@ async function open({ id, cols, rows, saves, colors, blocks, sound }) {
     seen = now;
     return now - lost;
   };
-  callers.set(id, { transport, keyboard, link });
+  const caller = { transport, keyboard, link };
+  callers.set(id, caller);
   const services = { keyboard, link, blocks, ...(colors && { colors }), ...(sound && { sound: squeeze(data => send({ t: 'stream', id, rate: RATE, data })) }) };
+  if (typeof gameId === 'string') services.gameId = gameId;
+  if (rbi === true) {
+    // Keep the Node-only encoder out of the browser and ordinary ANSI calls.
+    try {
+      const { createRbi } = await import('./rbi.js');
+      if (!caller.revoked) services.rbi = caller.rbi = createRbi({ state: rbiState === true, send(message) {
+        if (message.kind === 'frame') { link.busy = true; link.since = performance.now(); }
+        send({ t: 'rbi', id, ...message });
+      } });
+    } catch { /* Optional encoder unavailable. Use the existing cell renderer. */ }
+  }
   let end;
   try { end = await runApp(new TerminalSession(transport), createRetro({ games, core: loadCore, storage: folderStorage(saves), clock }), services); }
   catch (error) { end = error instanceof Disconnected ? { reason: 'closed' } : { reason: 'error', error }; }
@@ -69,7 +85,9 @@ process.on('message', message => {
   const { transport, keyboard, link } = caller;
   if (message.t === 'key') transport.send(message.key);
   else if (message.t === 'press') keyboard.event(message.name, message.down);
-  else if (message.t === 'resize') transport.resize(message.cols, message.rows);
+  else if (message.t === 'rbi') caller.rbi?.reply(message.data);
+  else if (message.t === 'rbiOff') { caller.revoked = true; caller.rbi?.disable(); }
+  else if (message.t === 'resize') { caller.rbi?.end(); transport.resize(message.cols, message.rows); }
   else if (message.t === 'shown') link.busy = false;
   else if (message.t === 'heard') link.heard++;
   else if (message.t === 'close') transport.close();

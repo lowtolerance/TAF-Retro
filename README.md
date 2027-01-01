@@ -1,6 +1,6 @@
 # taf-retro
 
-Games for fourteen old consoles in a terminal, as a [TAF](https://github.com/lowtolerance/TAF) application. Every picture is colored text characters. Pick a game from the shelf and it starts running beside the list.
+Games for fourteen old consoles in a terminal, as a [TAF](https://github.com/lowtolerance/TAF) application. Colored text characters work by default. The [experimental RBI door](#render-by-instruction-over-a-door) can also send full-resolution gameplay to Relay. Pick a game from the shelf and it starts running beside the list.
 
 | System | Files | Free games included |
 | --- | --- | --- |
@@ -98,6 +98,30 @@ await ui.push(retro, { colors })   // or from inside an app
 With `ui.push`, grant what you have: `keyboard` (key releases), `link` (pacing), `sound`, `blocks`, `colors: 16`.
 
 A bulletin board can also run `src/door.js` as a child process that serves all its callers. Its messages are listed at the top of the file. NIGHTLINE's Retro Arcade door works this way. It offers only the free games in `games/catalog.json`, plus a folder you name in `RETRO_GAMES`.
+
+## Render by Instruction over a door
+
+The server runs the same WebAssembly core, input loop and save system for both display modes. With a negotiated RBI1 grant, [Relay](https://github.com/lowtolerance/Relay/tree/experimental/rbi) paints a persistent surface from copies, solid fills and changed spans. The encoder samples the most recent complete RGB565 picture after the usual crop. It preserves the native colors without the ANSI renderer's frame blending. A normal NES picture covers 256 × 224 pixels.
+
+This path works with the stock cores. It does not require the desktop hardware taps in `experiments/general-stream`. The bandwidth of those offline console translators is not a measurement of this path. Sound still uses the door's existing optional `stream` channel.
+
+Use Node 24 or later and install the optional pinned [RBI package](https://github.com/lowtolerance/RBI). Run `node --test test/rbi.test.js test/door.test.js` for the door tests. If the package is omitted the RBI tests skip, and the terminal keeps its ordinary cell renderer.
+
+### Board integration
+
+1. Negotiate [RBI1](https://github.com/lowtolerance/RBI/blob/main/PROTOCOL.md) independently for each caller. Add `rbi: true` to the door's `open` message only when the terminal advertises RBI1 and the caller has permission to use graphics. To open a specific available game, pass its catalog ID as `gameId`. For example, `b7b869f44ef6bfea` selects the included Squirrel Domino. Missing or unknown IDs show the shelf.
+2. For each `{ t: 'rbi', id, kind, session, sequence, data }` from the child, forward the ASCII `data` unchanged and in order. It may contain multiple APC chunks. The kinds are `setup`, `frame` and `end`. Send `{ t: 'shown', id }` after each **frame** is accepted for writing. Respect socket backpressure and keep the existing probe/heard exchange. Never discard a packet after encoding.
+3. Extract complete ready/reset APCs from terminal input before decoding keys. Return them as `{ t: 'rbi', id, data }`. An unanswered setup falls back to cells after 2.5 seconds. A reset starts a fresh dictionary and redraw. Three closely spaced failures disable RBI for the call.
+4. Forward resize and close events as usual. Withdraw the display grant with `{ t: 'rbiOff', id }`. The shelf, menus, help, notices and non-default brightness use cells. Ending or pausing a scene retires its renderer and keeps game state server-side.
+
+For diagnostics only, `rbiState: true` adds a 12-byte snapshot to each RBI frame. It is disabled by default. This records the core input associated with the sampled picture, including held buttons. It contains no save data.
+
+| Byte offset | Little-endian field |
+| --- | --- |
+| 0 | uint32 core frame counter |
+| 4 | uint16 first controller mask from `PAD` |
+| 6 | uint16 schema version, currently 1 |
+| 8 | uint32 CRC32 of the cropped source in BGRA byte order with alpha 255 |
 
 ## Add a system
 
