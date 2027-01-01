@@ -1,0 +1,28 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Amiga replay</title><style>
+*{box-sizing:border-box}html{background:#10131a;color:#eceae4;font:15px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}body{margin:0 auto;max-width:960px;padding:env(safe-area-inset-top) 0 24px}
+.stage{position:sticky;top:0;background:#000}#c{display:block;width:100%;aspect-ratio:4/3;background:#000;image-rendering:pixelated}
+.in{padding:12px 16px}h1{font-size:17px;margin:0 0 4px}p{margin:6px 0;color:#adaaa0}.row{display:flex;gap:8px;margin:12px 0}
+button{font:inherit;color:inherit;background:#1d222c;border:1px solid #3a4150;border-radius:6px;min-height:44px;padding:0 18px}#play{flex:1;background:#ff8a4c;border-color:#ff8a4c;color:#1a0f08}button:focus-visible,input:focus-visible{outline:2px solid #7cc7ff;outline-offset:2px}
+input{width:100%;height:32px;accent-color:#ff8a4c}dl{display:grid;grid-template-columns:1fr auto;gap:4px 16px;margin:12px 0;font-variant-numeric:tabular-nums}dt{color:#adaaa0}dd{margin:0;text-align:right}#line{display:block;width:100%;height:64px;background:#171b23;border-radius:6px}
+</style></head><body><div class="stage"><canvas id="c" width="700" height="264"></canvas></div><div class="in"><h1 id="name"></h1><p id="note">Your device is drawing this and playing the notes itself. There is no video or audio recording in this page.</p>
+<div class="row"><button id="play">Play</button><button id="mute" aria-pressed="false">Mute</button></div><input id="seek" type="range" min="0" value="0" aria-label="Position">
+<canvas id="line" aria-label="Kilobytes a second over the last ten seconds"></canvas><dl><dt>This picture</dt><dd id="now"></dd><dt>Last second, with sound</dt><dd id="sec"></dd><dt>Everything so far</dt><dd id="sum"></dd></dl></div>
+<script>/*CODE*/</script><script>
+const DATA=/*DATA*/,$=i=>document.getElementById(i),RATE=3546895/71051;$('name').textContent=DATA.name;
+const P=[],size=[];{const all=Uint8Array.from(atob(DATA.packets),c=>c.charCodeAt(0)),d=new DataView(all.buffer),z=new Inflate();let i=0;while(i<all.length){const n=d.getUint32(i,true);size.push(n);P.push(z.next(all.subarray(i+4,i+4+n)));i+=4+n}}
+const total=[0];size.forEach((n,i)=>total.push(total[i]+n));const g=$('c').getContext('2d'),W=700,H=264,X=150-LEFT,Y=40,img=g.createImageData(W,H),px=new Uint32Array(img.data.buffer),RGB=new Uint32Array(4096);for(let i=0;i<4096;i++)RGB[i]=0xff000000|(i&15)*17<<16|(i>>4&15)*17<<8|(i>>8)*17;
+let eye,at=-1,playing=false,pos=0,ctx,gain,ear,heard=0,t0=0,p0=0,frac=0,until=0;$('seek').max=P.length-1;
+function go(n){if(n<at){eye=null;at=-1}if(!eye)eye=new Client();while(at<n){at++;eye.quick=at<n;eye.packet(P[at])}}
+function paint(){const q=eye.picture;for(let y=0;y<H;y++){let a=(y+Y)*WIDTH+X,o=y*W;for(let x=0;x<W;x++)px[o++]=RGB[q[a++]]}g.putImageData(img,0,0);
+ $('now').textContent=size[at].toLocaleString()+' bytes';$('sec').textContent=((total[at+1]-total[Math.max(0,at+1-50)])/1000).toFixed(1)+' KB';$('sum').textContent=Math.round(total[at+1]/1000).toLocaleString()+' KB';graph()}
+const lc=$('line'),l=lc.getContext('2d');function graph(){const w=lc.width=lc.clientWidth*2,h=lc.height=128,n=100,top=14000;l.fillStyle='#ff8a4c';for(let i=0;i<n;i++){const b=at+1-(n-1-i)*5,a=b-5;if(b<=0)continue;const k=(total[b]-total[Math.max(0,a)])*10,y=Math.min(1,k/top)*h;l.fillRect(i*w/n,h-y,w/n-1,y)}l.fillStyle='#7cc7ff';const y=h-5600/top*h;l.fillRect(0,y,w,2);l.font='20px ui-monospace,monospace';l.fillText('56k modem',8,y-8)}
+// Sound runs a little ahead of the picture, in short pieces.
+function sound(){if(!playing)return;const end=ctx.currentTime+.35;while(until<end&&heard<P.length){const n=Math.min(5,P.length-heard),L=[],R=[];for(let i=0;i<n;i++){const want=ctx.sampleRate/RATE+frac,m=Math.floor(want);frac=want-m;const a=new Float32Array(m),b=new Float32Array(m);ear.listen(P[heard++]);ear.play(a,b,71051/m);L.push(a);R.push(b)}
+ const m=L.reduce((s,a)=>s+a.length,0),buf=ctx.createBuffer(2,m,ctx.sampleRate),x=buf.getChannelData(0),y=buf.getChannelData(1);let o=0;L.forEach((a,i)=>{const b=R[i];for(let k=0;k<a.length;k++,o++){x[o]=(a[k]*.8+b[k]*.2)*.45;y[o]=(b[k]*.8+a[k]*.2)*.45}});const s=ctx.createBufferSource();s.buffer=buf;s.connect(gain);s.start(Math.max(until,ctx.currentTime));until+=m/ctx.sampleRate}}
+function stop(){playing=false;$('play').textContent='Play';if(ctx){ctx.close();ctx=null}}
+async function start(){if(pos>=P.length-2)pos=0;try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch{}ctx=new(window.AudioContext||webkitAudioContext)();gain=ctx.createGain();gain.gain.value=muted?0:1;gain.connect(ctx.destination);ctx.resume();ear=new Client();ear.keep=false;for(heard=0;heard<pos;heard++)ear.listen(P[heard]);ear.keep=true;frac=0;until=t0=ctx.currentTime+.12;p0=pos;playing=true;$('play').textContent='Pause'}
+let muted=false;$('mute').onclick=()=>{muted=!muted;$('mute').setAttribute('aria-pressed',muted);$('mute').textContent=muted?'Unmute':'Mute';if(gain)gain.gain.value=muted?0:1};
+$('play').onclick=()=>playing?stop():start();$('seek').oninput=e=>{const was=playing;if(was)stop();pos=+e.target.value;go(pos);paint()};
+function frame(){if(playing){sound();const n=Math.min(P.length-1,p0+Math.max(0,Math.floor((ctx.currentTime-t0)*RATE)));if(n!==at){pos=n;go(n);paint();$('seek').value=n}if(n>=P.length-1)stop()}requestAnimationFrame(frame)}
+try{go(0);paint();frame()}catch(e){$('note').textContent='This device could not start: '+e.message}
+</script></body></html>
