@@ -1,0 +1,68 @@
+diff --git a/core/hw/pvr/Renderer_if.cpp b/core/hw/pvr/Renderer_if.cpp
+index a0bc18a..20dfefe 100644
+--- a/core/hw/pvr/Renderer_if.cpp
++++ b/core/hw/pvr/Renderer_if.cpp
+@@ -435,6 +435,8 @@ Renderer* rend_OITMetal();
+ 
+ static void rend_create_renderer()
+ {
++	if (getenv("RBI_SERIAL")) config::SerialConsole.override(true);
++	if (getenv("RBI_NOREND")) { renderer = rend_norend(); return; }
+ #ifdef NO_REND
+ 	renderer	 = rend_norend();
+ #else
+diff --git a/core/hw/pvr/ta_vtx.cpp b/core/hw/pvr/ta_vtx.cpp
+index 75a3405..98f570d 100644
+--- a/core/hw/pvr/ta_vtx.cpp
++++ b/core/hw/pvr/ta_vtx.cpp
+@@ -12,6 +12,7 @@
+ 
+ #include <algorithm>
+ #include <utility>
++#include "rbi_tap.h"
+ 
+ #define TACALL DYNACALL
+ #ifdef NDEBUG
+@@ -1196,6 +1197,7 @@ static void getRegionSettings(int passNumber, RenderPass& pass);
+ 
+ static void parseRenderPass(RenderPass& pass, const RenderPass& previousPass, rend_context& ctx, bool primRestart)
+ {
++	rbi::pass(pass, previousPass, ctx);
+ 	const bool perPixel = config::RendererType == RenderType::OpenGL_OIT
+ 			|| config::RendererType == RenderType::DirectX11_OIT
+ 			|| config::RendererType == RenderType::Vulkan_OIT
+@@ -1325,6 +1327,7 @@ static void ta_parse_vdrc(TA_context* ctx, bool primRestart)
+ 		}
+ 	}
+ 
++	rbi::done(ctx->rend);
+ 	vd_ctx = nullptr;
+ }
+ 
+diff --git a/core/rend/norend/norend.cpp b/core/rend/norend/norend.cpp
+index c740d87..4e7cc39 100644
+--- a/core/rend/norend/norend.cpp
++++ b/core/rend/norend/norend.cpp
+@@ -21,6 +21,12 @@ struct norend : Renderer
+ 		rendContext = nullptr;
+ 	}
+ 
++	// Anything but nothing, or the drawing lists would lose their texture flags. Nobody here looks inside.
++	BaseTextureCacheData *GetTexture(TSP, TCW, int) override {
++		static u64 some[64];
++		return reinterpret_cast<BaseTextureCacheData *>(some);
++	}
++
+ 	rend_context *rendContext;
+ };
+ 
+diff --git a/shell/libretro/link.T b/shell/libretro/link.T
+index 9e82b5d..697637e 100644
+--- a/shell/libretro/link.T
++++ b/shell/libretro/link.T
+@@ -1,4 +1,4 @@
+ {
+-   global: retro_*;
++   global: retro_*; rbi_*;
+    local: *;
+ };
