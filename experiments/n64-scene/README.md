@@ -30,12 +30,32 @@ Picture only. "Scenes" is how often the game itself draws.
 
 ## Not covered
 
-- **Live play.** Everything here is a recording. Button lag has not been measured, and Relay does not have this renderer.
+- **Live play over the internet.** Everything was played on one computer.
 - Loading. A new screen can need 20 to 80 KB at once, and the map redraws its planets as new artwork all the time.
 - Graphics programs other than the F3DEX and F3DEX2 families. Sprites through S2DEX, and libdragon games, are skipped.
 - Games that draw into memory with the processor, or use the finished picture as a texture.
-- Antialiased edges, and shading in high resolution modes. The client assumes a 320 by 240 picture.
-- `reader.mjs` trusts its input, and the client does not limit sizes. Both need bounds before they meet a network.
+- Antialiased edges. The web client assumes a 320 by 240 picture, so it shows a corner of games that draw at 640 by 480, such as Goose64. Live play in Relay handles both.
+- `reader.mjs` trusts its input, and so does `scene.js`. Relay's own client checks everything.
+- Sound in live play.
+
+## Play live
+
+Relay's `experimental/rbi-scene` branch draws these scenes itself. Build `tap` as below, then:
+
+    RBI_ROOT=path/to/RBI node live.mjs game.z64
+
+In Relay choose **Raw TCP**, **127.0.0.1**, port **4764** and **TAF Auto**. Arrows steer, Z is A, X is C-down and Enter is Start. One caller plays at a time, from this computer only.
+
+Goose64 ran at its full 30 scenes a second and 6 KB a second for 40 seconds. A key took 33 ms to reach a finished picture, or 43 to 67 ms at the 95th percentile, not counting keyboard, network or monitor.
+
+| Live on one computer, framing included | Pictures a second | KB a second | Key to picture, median and 95% |
+| --- | ---: | ---: | ---: |
+| Star Fox 64, menus and Training, 80 seconds | 29.5 | 11.7 | 33 and 58 ms |
+| Star Fox 64, map, briefing and Corneria, 120 seconds | 28.6 | 45.6 | 44 and 81 ms |
+
+Neither run skipped a scene or started again. Start the host from the folder that holds `core`.
+
+Artwork unused for longest is now retired, so a long game cannot fill the client's memory. Packets that retire nothing are unchanged.
 
 ## Try it
 
@@ -53,5 +73,6 @@ Logs, packets and pages hold artwork and sound from the game. Keep them private.
 | `tap.c`, `log.mjs`, `pairs.mjs` | server | Records a game and pairs each scene with its picture |
 | `reader.mjs` | server | Drawing commands to scene |
 | `encoder.mjs` | server | Scene to packets |
+| `live.mjs` | server | Plays a game live for one caller |
 | `scene.js`, `view.js` | client | Packets to scene, scene to screen |
 | `check.mjs`, `render.mjs` | tests | Same scene on both sides, and how close the picture is |

@@ -55,9 +55,11 @@ export function picture(r) {
 }
 export class Scene {
   constructor() { this.pack = new Inflate(); this.styles = []; this.eyes = []; this.lamps = []; this.nodes = []; this.draws = []; this.clouds = []; this.textures = 0; this.meshes = 0; }
-  // on.texture(id, picture) and on.mesh(id, mesh) hear about new things.
+  // on.texture(id, picture) and on.mesh(id, mesh) hear about new things, on.drop(kind, id) about things to forget.
   next(packet, on) {
     const r = new In(this.pack.next(packet)), flags = r.u();
+    // Things the server will not draw again: textures, meshes, styles, eyes.
+    if (flags & 2) for (let k = 0; k < 4; k++) for (let n = r.u(), id = 0; n--;) { id += r.u(); if (k === 0) on.drop?.('texture', id); else if (k === 1) on.drop?.('mesh', id); else delete (k === 2 ? this.styles : this.eyes)[id]; }
     for (let n = r.u(); n--;) on.texture(this.textures++, picture(r));
     for (let n = r.u(); n--;) { const many = r.u(), v = new Int32Array(many * 7); for (let c = 0; c < 5; c++) for (let i = 0, last = 0; i < many; i++) v[i * 7 + c] = last += r.s(); for (let c = 24; c >= 0; c -= 8) for (let i = 0; i < many; i++) v[i * 7 + 5] |= r.b[r.i++] << c; if (r.u()) for (let i = 0; i < many; i++) v[i * 7 + 6] = r.b[r.i++]; const tris = []; for (let t = r.u() * 3, last = 0; t--;) tris.push(last += r.s()); on.mesh(this.meshes++, { v, tris }); }
     for (let n = r.u(); n--;) this.styles.push(JSON.parse(r.text()));
