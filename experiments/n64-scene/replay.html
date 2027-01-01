@@ -1,0 +1,29 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>N64 scene replay</title><style>
+*{box-sizing:border-box}html{background:#0e1014;color:#e9e7e1;font:15px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}body{margin:0 auto;max-width:960px;padding:env(safe-area-inset-top) 0 24px}
+.stage{position:sticky;top:0;background:#000}canvas{display:block;width:100%;aspect-ratio:4/3;background:#000;image-rendering:pixelated}canvas.fine{image-rendering:auto}
+.in{padding:12px 16px}h1{font-size:17px;margin:0 0 4px}p{margin:6px 0;color:#a9a69c}.row{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+button{font:inherit;color:inherit;background:#1b1f27;border:1px solid #363c48;border-radius:6px;min-height:44px;padding:0 14px}button[aria-pressed=true]{background:#ffb454;border-color:#ffb454;color:#17130a}button:focus-visible,input:focus-visible{outline:2px solid #7cc7ff;outline-offset:2px}
+input{width:100%;height:32px;accent-color:#ffb454}dl{display:grid;grid-template-columns:1fr auto;gap:4px 16px;margin:12px 0;font-variant-numeric:tabular-nums}dt{color:#a9a69c}dd{margin:0;text-align:right}#line{display:block;width:100%;height:64px;background:#14171d;border-radius:6px;image-rendering:auto;aspect-ratio:auto}
+</style></head><body><div class="stage"><canvas id="c"></canvas></div><div class="in"><h1 id="name"></h1><p>Your device is drawing this from objects. No video is being played.</p>
+<div class="row"><button id="play">Play</button><button id="hi" aria-pressed="true">Sharp</button><button id="smooth" aria-pressed="false">Smooth motion</button></div><input id="seek" type="range" min="0" value="0" aria-label="Position">
+<canvas id="line" aria-label="Bytes a second over the last ten seconds"></canvas><dl><dt>This frame</dt><dd id="now"></dd><dt>Last second, picture</dt><dd id="sec"></dd><dt>Sound</dt><dd id="snd"></dd><dt>Objects, triangles</dt><dd id="obj"></dd></dl></div>
+<script>/*CODE*/</script><script>
+const DATA=/*DATA*/,$=i=>document.getElementById(i),raw=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));$('name').textContent=DATA.name;
+const all=raw(DATA.packets),P=[];{const d=new DataView(all.buffer);let i=0;while(i<all.length){const n=d.getUint32(i,true);P.push({t:d.getUint32(i+4,true)/60,b:all.subarray(i+8,i+8+n)});i+=8+n}}const t0=P[0].t,len=P.at(-1).t-t0;P.forEach(p=>p.t-=t0);
+const c=$('c'),audio=DATA.sound?new Audio(URL.createObjectURL(new Blob([raw(DATA.sound)],{type:'audio/mp4'}))):null;let view,scene,at=-1,cur=null,prev=null,playing=false,base=0,pos=0,hi=true,smooth=false,count={m:0,t:0};$('seek').max=Math.floor(len*10);$('snd').textContent=DATA.soundRate;
+function size(){const k=hi?Math.min(4,Math.max(2,Math.round(c.clientWidth*devicePixelRatio/320))):1;c.width=320*k;c.height=240*k;c.classList.toggle('fine',hi)}
+const tris=new Map();function reset(){scene=new Scene();at=-1;cur=prev=null}
+const on={texture:(i,t)=>view.texture(i,t),mesh:(i,m)=>{tris.set(i,m.tris.length/3);view.meshes(i,m)}};
+function step(){prev=cur;at++;const before=scene.nodes.slice(),f=scene.next(P[at].b,on);f.ids=scene.draws.map(d=>d.nodes);f.before=before;cur=f}
+function go(t){if(at>=0&&t<P[at].t-0.01)reset();while(at+1<P.length&&P[at+1].t<=t)step();
+ if(!cur)return;let f=cur;if(smooth&&at+1<P.length){const gap=P[at].t-(P[at-1]?.t??P[at].t),k=gap>0&&gap<.1?Math.min(1,(t-P[at].t)/gap):1;if(k<1)f={...cur,draws:cur.draws.map((d,i)=>{const n=cur.ids[i];return n&&d.mats?{...d,mats:d.mats.map((m,j)=>{const o=cur.before[n[j]];if(!o||Math.abs(o[12]-m[12])+Math.abs(o[13]-m[13])+Math.abs(o[14]-m[14])>400)return m;const r=new Float32Array(16);for(let q=0;q<16;q++)r[q]=o[q]+(m[q]-o[q])*k;return r})}:d})}}
+ view.draw(f);const s=P[at];$('now').textContent=s.b.length.toLocaleString()+' bytes';let sum=0;for(let i=at;i>=0&&P[i].t>t-1;i--)sum+=P[i].b.length;$('sec').textContent=(sum/1000).toFixed(1)+' KB';let n=0,q=0;for(const d of scene.draws)if(d.mesh>=0){n++;q+=tris.get(d.mesh)??0}$('obj').textContent=n+', '+q.toLocaleString();if(!seeking)$('seek').value=t*10;graph(t)}
+const g=$('line').getContext('2d');function graph(t){const L=$('line'),W=L.width=L.clientWidth*2,H=L.height=128;g.fillStyle='#ffb454';const n=100,a=new Float64Array(n);for(let i=at;i>=0&&P[i].t>t-10;i--){const k=n-1-Math.floor((t-P[i].t)*10);if(k>=0)a[k]+=P[i].b.length*10}const top=24000;for(let i=0;i<n;i++){const h=Math.min(1,a[i]/top)*H;g.fillRect(i*W/n,H-h,W/n-1,h)}g.fillStyle='#7cc7ff';g.fillRect(0,H-6000/top*H,W,2);g.font='20px ui-monospace,monospace';g.fillText('56k modem',8,H-6000/top*H-8)}
+let seeking=false;const clock=()=>audio&&!audio.paused?audio.currentTime:(performance.now()-base)/1000;
+function frame(){if(playing){pos=Math.min(len,clock());if(pos>=len-.05)stop();go(pos)}requestAnimationFrame(frame)}
+function stop(){playing=false;audio?.pause();$('play').textContent='Play'}
+$('play').onclick=async()=>{if(playing)return stop();if(pos>=len-.1)pos=0;playing=true;$('play').textContent='Pause';base=performance.now()-pos*1000;if(audio){audio.currentTime=pos;try{await audio.play()}catch{}}};
+$('seek').oninput=e=>{seeking=true;pos=e.target.value/10;base=performance.now()-pos*1000;if(audio)audio.currentTime=pos;go(pos);seeking=false};
+function rebuild(){const t=pos;size();view=new View(c);reset();go(t)}$('hi').onclick=()=>{hi=!hi;$('hi').setAttribute('aria-pressed',hi);rebuild()};$('smooth').onclick=()=>{smooth=!smooth;$('smooth').setAttribute('aria-pressed',smooth);go(pos)};
+try{size();view=new View(c);reset();pos=DATA.start??0;go(pos);frame()}catch(e){document.querySelector('p').textContent='This device could not start: '+e.message}
+</script></body></html>

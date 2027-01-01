@@ -1,0 +1,57 @@
+# N64 as a scene
+
+An experiment, January 2027. The game and its emulator run on the server. The server reads what the game asks its graphics chip to draw and turns that into a plain scene: meshes, matrices, textures, and a description of shading and blending. The client keeps those and draws them with its own graphics card. It knows nothing about the N64.
+
+Earlier work in `../n64-stream` matched every pixel and repaired what the client got wrong. Filtering, dithering and blending made nearly every pixel need a repair. **This one sends no pixels and repairs nothing, so the picture is close, not exact.**
+
+## Results
+
+Picture only. "Scenes" is how often the game itself draws.
+
+| Recording | Scenes a second | Bytes a scene | KB a second |
+| --- | ---: | ---: | ---: |
+| Star Fox 64, 50 seconds: title, menu, Training | 29 | 232 | 6.8 |
+| Star Fox 64, 80 seconds: map, briefing, Corneria's opening | 29 | 1,221 | 36 |
+| Wizard of the Board | 60 | 28 | 1.7 |
+| Lunar Assault 64, prologue | 60 | 26 | 1.6 |
+| Goose64, mostly standing still | 60 | 44 | 2.7 |
+
+- The same screen in `../n64-stream` took about 8,100 bytes a frame with sound, or 330 to 470 KB a second live.
+- Both halves hold the same scene after every packet. `check.mjs` fails if they do not.
+- Against the emulator at 320 by 237, the median difference is 24 dB in Training and 30 dB in Corneria. Most of it is the console's dithering and hard edges.
+- Sound would add about 4 KB a second as stereo Opus. It is not in the packets.
+
+## How it works
+
+- **Models** are sent once. In flight Star Fox 64 reuses about 110 to 160 and adds almost none.
+- **Movement is shared.** Everything fixed to the ground moves the same way past the camera. Each packet holds a few movements and says which one each object follows. The server keeps the client's copy of every matrix and corrects any that would land more than about a third of a pixel out.
+- **Stars** are one cloud that turns and shifts as a whole.
+- **Shading** is up to two steps of `(a - b) * c + d`, with fog, lamps and cutouts. `view.js` builds a shader for each combination.
+
+## Not covered
+
+- **Live play.** Everything here is a recording. Button lag has not been measured, and Relay does not have this renderer.
+- Loading. A new screen can need 20 to 80 KB at once, and the map redraws its planets as new artwork all the time.
+- Graphics programs other than the F3DEX and F3DEX2 families. Sprites through S2DEX, and libdragon games, are skipped.
+- Games that draw into memory with the processor, or use the finished picture as a texture.
+- Antialiased edges, and shading in high resolution modes. The client assumes a 320 by 240 picture.
+- `reader.mjs` trusts its input, and the client does not limit sizes. Both need bounds before they meet a network.
+
+## Try it
+
+Build the core with `../n64-stream/build.sh`, then build `tap.c` the same way as that folder's tap. It needs a game you own or a free one. No game or recording is included.
+
+    ./tap game.z64 keys.txt 3000 game.log
+    node check.mjs game.log 0 packets.bin
+    node render.mjs game.log 0 15
+    python3 page.py packets.bin sound.m4a "Name" replay.html
+
+Logs, packets and pages hold artwork and sound from the game. Keep them private.
+
+| File | Runs on | What it does |
+| --- | --- | --- |
+| `tap.c`, `log.mjs`, `pairs.mjs` | server | Records a game and pairs each scene with its picture |
+| `reader.mjs` | server | Drawing commands to scene |
+| `encoder.mjs` | server | Scene to packets |
+| `scene.js`, `view.js` | client | Packets to scene, scene to screen |
+| `check.mjs`, `render.mjs` | tests | Same scene on both sides, and how close the picture is |
