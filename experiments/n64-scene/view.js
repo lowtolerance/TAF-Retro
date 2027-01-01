@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 lowtolerance
 // Draws a scene with WebGL 2. It knows meshes, matrices, textures, shading steps and blending, and nothing about any console.
 export class View {
   constructor(canvas, w = 320, h = 240) {
@@ -17,6 +18,10 @@ export class View {
     const { gl } = this, o = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, o); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, t.w, t.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, t.px);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     const old = this.tex.get(id); if (old) gl.deleteTexture(old.o); this.tex.set(id, { o, w: t.w, h: t.h, wx: t.wx, wy: t.wy });
+  }
+  drop(kind, id) {
+    const { gl } = this; if (kind === 'texture') { const t = this.tex.get(id); if (t) gl.deleteTexture(t.o); this.tex.delete(id); return; }
+    const m = this.mesh.get(id); if (m) for (const k of ['a', 'f']) { gl.deleteVertexArray(m[k].vao); gl.deleteBuffer(m[k].vb); } this.mesh.delete(id);
   }
   // v holds seven numbers a corner: x y z s t, four packed bytes of color or direction, and which matrix.
   meshes(id, { v, tris }) {

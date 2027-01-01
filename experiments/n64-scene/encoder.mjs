@@ -1,9 +1,11 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 lowtolerance
 // The server's half: compares each scene with what the client already has, and writes only the difference.
 // It keeps the client's copy of every matrix, so small errors never build up past the limit below.
 import { deflateRawSync } from 'node:zlib';
 import { motion, place, step, times, drift, sweep, TURN, GENERAL } from './scene.js';
-import { mul } from './reader.mjs';
+// Row vectors times matrix, rows stored one after another.
+function mul(a, b) { const o = new Array(16); for (let r = 0; r < 16; r += 4) for (let c = 0; c < 4; c++) o[r + c] = a[r] * b[c] + a[r + 1] * b[4 + c] + a[r + 2] * b[8 + c] + a[r + 3] * b[12 + c]; return o; }
 class Out {
   b = [];
   u(v) { while (v > 127) { this.b.push((v % 128) | 128); v = Math.floor(v / 128); } this.b.push(v); }
@@ -18,13 +20,17 @@ function inverse(a) {
   const r = [(a[5] * a[10] - a[6] * a[9]) / d, (a[2] * a[9] - a[1] * a[10]) / d, (a[1] * a[6] - a[2] * a[5]) / d, 0, (a[6] * a[8] - a[4] * a[10]) / d, (a[0] * a[10] - a[2] * a[8]) / d, (a[2] * a[4] - a[0] * a[6]) / d, 0, (a[4] * a[9] - a[5] * a[8]) / d, (a[1] * a[8] - a[0] * a[9]) / d, (a[0] * a[5] - a[1] * a[4]) / d, 0];
   return [...r, -(a[12] * r[0] + a[13] * r[4] + a[14] * r[8]), -(a[12] * r[1] + a[13] * r[5] + a[14] * r[9]), -(a[12] * r[2] + a[13] * r[6] + a[14] * r[10]), 1];
 }
+// What a client is sure to hold. Past this, the things unused for longest are retired. Relay refuses a scene at twice these.
+export const KINDS = ['textures', 'meshes', 'styles', 'eyes'], BUDGET = { textures: 2048, texels: 4 << 20, meshes: 8192, corners: 1 << 19, styles: 2048, eyes: 2048 };
 export class Encoder {
-  constructor({ limit = 0.35 } = {}) { Object.assign(this, { limit, styles: new Map(), eyes: new Map(), textures: new Map(), meshes: new Map(), lamps: [], nodes: [], draws: [], clouds: [], past: Buffer.alloc(0), turn: [[0, 0, 0, 0]], sizes: {} }); }
+  constructor({ limit = 0.35, budget = {} } = {}) { Object.assign(this, { limit, budget: { ...BUDGET, ...budget }, clock: 0, kept: KINDS.map(() => new Map()), made: KINDS.map(() => 0), styles: new Map(), eyes: new Map(), textures: new Map(), meshes: new Map(), lamps: [], nodes: [], draws: [], clouds: [], past: Buffer.alloc(0), turn: [[0, 0, 0, 0]], sizes: {} }); }
   frame(f) {
     const art = new Out(), shapes = new Out(), styles = new Out(), eyes = new Out(), lamps = new Out(), list = new Out(), moves = new Out(); let na = 0, ns = 0, ny = 0, ne = 0, nl = 0;
-    const style = o => { const k = JSON.stringify(o); let i = this.styles.get(k); if (i === undefined) { this.styles.set(k, i = this.styles.size); styles.text(k); ny++; } return i; };
-    const texture = t => { if (!t) return -1; let i = this.textures.get(t.id); if (i === undefined) { this.textures.set(t.id, i = this.textures.size); picture(art, t); na++; } return i; };
-    const mesh = m => { let i = this.meshes.get(m.id); if (i === undefined) { this.meshes.set(m.id, i = this.meshes.size); shape(shapes, m); ns++; box(m); } return i; };
+    this.clock++;
+    const find = (kind, map, k, size, write) => { let i = map.get(k); const kept = this.kept[kind]; if (i === undefined) { map.set(k, i = this.made[kind]++); kept.set(i, { k, size, used: 0 }); write(); } kept.get(i).used = this.clock; return i; };
+    const style = o => { const k = JSON.stringify(o); return find(2, this.styles, k, 0, () => { styles.text(k); ny++; }); };
+    const texture = t => { if (!t) return -1; return find(0, this.textures, t.id, t.w * t.h, () => { picture(art, t); na++; }); };
+    const mesh = m => { if (!m.bounds) box(m); return find(1, this.meshes, m.id, m.tris.length, () => { shape(shapes, m); ns++; }); };
     // Runs of single dots become one cloud.
     const now = []; let dots = null;
     const dot = d => d.rect && !d.uv && d.rect[2] - d.rect[0] === 1 && d.rect[3] - d.rect[1] === 1 && d.s.how === 'solid';
@@ -34,7 +40,7 @@ export class Encoder {
       if (!dots && dot(d)) { let n = i; while (n < f.draws.length && dot(f.draws[n])) n++; if (n - i > 15) { dots = f.draws.slice(i, n).map(q => [q.rect[0], q.rect[1], q.prim >>> 8]); now.push({ style: style({ cloud: 1, scissor: d.scissor }), mesh: -1, tex: [-1, -1] }); i = n - 1; continue; } }
       const { tex, ...s } = d.s, t = d.place.map((_, n) => (tex[n] == null ? null : d.art[n])), q = { style: style({ s, fog: d.fog, blend: d.blend, scissor: d.scissor, ...(d.rect ? {} : { scale: d.scale, fogz: d.fogz }) }), mesh: d.rect ? -1 : mesh(d.mesh), tex: [texture(t[0]), texture(t[1])], prim: d.prim, env: d.env, primf: Math.round(d.primf * 256), place0: d.place[0]?.map(v => Math.round(v * 128)), place1: d.place[1]?.map(v => Math.round(v * 128)) };
       if (d.rect) q.box = [...d.rect.map(v => Math.round(v * 4)), ...(d.uv ? [Math.round(d.uv[0] * 32), Math.round(d.uv[1] * 32), ...d.uv.slice(2).map(v => Math.round(v * 1024))] : [0, 0, 0, 0, 0, 0])];
-      else { const k = d.P.join() + '/' + d.view.join(); let i = this.eyes.get(k); if (i === undefined) { this.eyes.set(k, i = this.eyes.size); d.P.forEach(v => eyes.f(v)); d.view.forEach(v => eyes.f(v)); ne++; } q.eye = i; q.want = d.mats; q.bounds = d.mesh.bounds; q.P = d.P; q.view = d.view; q.lights = d.lights && lit(d.lights, !!d.s.sphere); }
+      else { const k = d.P.join() + '/' + d.view.join(); q.eye = find(3, this.eyes, k, 0, () => { d.P.forEach(v => eyes.f(v)); d.view.forEach(v => eyes.f(v)); ne++; }); q.want = d.mats; q.bounds = d.mesh.bounds; q.P = d.P; q.view = d.view; q.lights = d.lights && lit(d.lights, !!d.s.sphere); }
       now.push(q);
     }
     // Line the drawing list up with the last one.
@@ -74,11 +80,25 @@ export class Encoder {
     this.move(moves, now, fresh);
     const sky = new Out(); if (dots) this.cloud(sky, dots); else sky.u(0);
     this.draws = now; sweep(now, this.nodes);
-    const all = Buffer.from([f.gamma ? 1 : 0, ...num(na), ...art.b, ...num(ns), ...shapes.b, ...num(ny), ...styles.b, ...num(ne), ...eyes.b, ...num(nl), ...lamps.b, ...list.b, ...moves.b, ...sky.b]);
+    const gone = this.retire();
+    const all = Buffer.from([(f.gamma ? 1 : 0) | (gone ? 2 : 0), ...(gone ?? []), ...num(na), ...art.b, ...num(ns), ...shapes.b, ...num(ny), ...styles.b, ...num(ne), ...eyes.b, ...num(nl), ...lamps.b, ...list.b, ...moves.b, ...sky.b]);
     const packet = deflateRawSync(all, this.past.length ? { dictionary: this.past, level: 9, memLevel: 9 } : { level: 9, memLevel: 9 });
     this.past = Buffer.concat([this.past, all]).subarray(-32768);
     for (const [k, v] of Object.entries({ art, shapes, styles, eyes, lamps, list, moves, sky })) this.sizes[k] = (this.sizes[k] ?? 0) + (v.b.length > 1 ? deflateRawSync(Buffer.from(v.b), { level: 9 }).length : 0);
     return packet;
+  }
+  // Four lists of numbers the client can forget, or nothing. Never anything in the picture being sent.
+  retire() {
+    const o = new Out(), B = this.budget; let any = false;
+    KINDS.forEach((name, kind) => {
+      const kept = this.kept[kind], most = kind === 0 ? B.texels : kind === 1 ? B.corners : Infinity, ids = []; let size = 0; for (const q of kept.values()) size += q.size;
+      if (kept.size > B[name] || size > most) {
+        // Clear some room, so this does not happen in every packet.
+        let n = kept.size; for (const [i, q] of [...kept].sort((a, b) => a[1].used - b[1].used)) { if (q.used === this.clock || (n <= B[name] * 0.75 && size <= most * 0.75)) break; kept.delete(i); this[name].delete(q.k); ids.push(i); n--; size -= q.size; }
+      }
+      ids.sort((a, b) => a - b); o.u(ids.length); let last = 0; for (const i of ids) { o.u(i - last); last = i; } any ||= ids.length > 0;
+    });
+    return any ? o.b : null;
   }
   move(o, now, fresh) {
     const put = new Map(fresh), jobs = new Map();

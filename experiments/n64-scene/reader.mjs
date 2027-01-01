@@ -190,7 +190,7 @@ export class Reader {
       }
     }
     flush();
-    return { draws: draws.filter(Boolean), targets: [...targets], target: cimg.at };
+    return { draws: draws.filter(Boolean), targets: [...targets], target: cimg.at, width: cimg.w };
   }
 
   // Artwork as 32-bit color, found again by what it looks like.

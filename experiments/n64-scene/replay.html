@@ -13,7 +13,7 @@ const all=raw(DATA.packets),P=[];{const d=new DataView(all.buffer);let i=0;while
 const c=$('c'),audio=DATA.sound?new Audio(URL.createObjectURL(new Blob([raw(DATA.sound)],{type:'audio/mp4'}))):null;let view,scene,at=-1,cur=null,prev=null,playing=false,base=0,pos=0,hi=true,smooth=false,count={m:0,t:0};$('seek').max=Math.floor(len*10);$('snd').textContent=DATA.soundRate;
 function size(){const k=hi?Math.min(4,Math.max(2,Math.round(c.clientWidth*devicePixelRatio/320))):1;c.width=320*k;c.height=240*k;c.classList.toggle('fine',hi)}
 const tris=new Map();function reset(){scene=new Scene();at=-1;cur=prev=null}
-const on={texture:(i,t)=>view.texture(i,t),mesh:(i,m)=>{tris.set(i,m.tris.length/3);view.meshes(i,m)}};
+const on={texture:(i,t)=>view.texture(i,t),mesh:(i,m)=>{tris.set(i,m.tris.length/3);view.meshes(i,m)},drop:(k,i)=>view.drop(k,i)};
 function step(){prev=cur;at++;const before=scene.nodes.slice(),f=scene.next(P[at].b,on);f.ids=scene.draws.map(d=>d.nodes);f.before=before;cur=f}
 function go(t){if(at>=0&&t<P[at].t-0.01)reset();while(at+1<P.length&&P[at+1].t<=t)step();
  if(!cur)return;let f=cur;if(smooth&&at+1<P.length){const gap=P[at].t-(P[at-1]?.t??P[at].t),k=gap>0&&gap<.1?Math.min(1,(t-P[at].t)/gap):1;if(k<1)f={...cur,draws:cur.draws.map((d,i)=>{const n=cur.ids[i];return n&&d.mats?{...d,mats:d.mats.map((m,j)=>{const o=cur.before[n[j]];if(!o||Math.abs(o[12]-m[12])+Math.abs(o[13]-m[13])+Math.abs(o[14]-m[14])>400)return m;const r=new Float32Array(16);for(let q=0;q<16;q++)r[q]=o[q]+(m[q]-o[q])*k;return r})}:d})}}

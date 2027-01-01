@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 lowtolerance
 // The client's half of the scene format: unpacks packets and keeps the scene. Pair it with view.js. No console knowledge here.
 export class In {
   constructor(b) { this.b = b; this.i = 0; }
@@ -55,9 +56,11 @@ export function picture(r) {
 }
 export class Scene {
   constructor() { this.pack = new Inflate(); this.styles = []; this.eyes = []; this.lamps = []; this.nodes = []; this.draws = []; this.clouds = []; this.textures = 0; this.meshes = 0; }
-  // on.texture(id, picture) and on.mesh(id, mesh) hear about new things.
+  // on.texture(id, picture) and on.mesh(id, mesh) hear about new things, on.drop(kind, id) about things to forget.
   next(packet, on) {
     const r = new In(this.pack.next(packet)), flags = r.u();
+    // Things the server will not draw again: textures, meshes, styles, eyes.
+    if (flags & 2) for (let k = 0; k < 4; k++) for (let n = r.u(), id = 0; n--;) { id += r.u(); if (k === 0) on.drop?.('texture', id); else if (k === 1) on.drop?.('mesh', id); else delete (k === 2 ? this.styles : this.eyes)[id]; }
     for (let n = r.u(); n--;) on.texture(this.textures++, picture(r));
     for (let n = r.u(); n--;) { const many = r.u(), v = new Int32Array(many * 7); for (let c = 0; c < 5; c++) for (let i = 0, last = 0; i < many; i++) v[i * 7 + c] = last += r.s(); for (let c = 24; c >= 0; c -= 8) for (let i = 0; i < many; i++) v[i * 7 + 5] |= r.b[r.i++] << c; if (r.u()) for (let i = 0; i < many; i++) v[i * 7 + 6] = r.b[r.i++]; const tris = []; for (let t = r.u() * 3, last = 0; t--;) tris.push(last += r.s()); on.mesh(this.meshes++, { v, tris }); }
     for (let n = r.u(); n--;) this.styles.push(JSON.parse(r.text()));
@@ -96,3 +99,9 @@ export class Scene {
     return { ...o, mesh: d.mesh, P: this.eyes[d.eye].P, view: this.eyes[d.eye].view, mats: d.nodes.map(n => this.nodes[n]), lights: d.lamp != null ? this.lamps[d.lamp] : null };
   }
 }
+// With sound on, each packet starts with the Opus pieces that go with it. The scene after them may be missing, which leaves the picture alone.
+export function join(pieces, packet = new Uint8Array(0)) {
+  const head = [], u = v => { while (v > 127) { head.push((v & 127) | 128); v >>>= 7; } head.push(v); }; u(pieces.length); for (const p of pieces) { u(p.length); for (const b of p) head.push(b); }
+  const o = new Uint8Array(Math.max(2, head.length + packet.length)); o.set(head); o.set(packet, head.length); return o;
+}
+export function split(b) { const r = new In(b), pieces = Array.from({ length: r.u() }, () => r.bytes(r.u())); return { pieces, packet: b.length - r.i > 1 ? b.subarray(r.i) : null }; }
