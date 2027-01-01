@@ -1,0 +1,135 @@
+diff --git a/source/ports/libretro/smsplus_libretro.c b/source/ports/libretro/smsplus_libretro.c
+index 16857e2..d2215e5 100644
+--- a/source/ports/libretro/smsplus_libretro.c
++++ b/source/ports/libretro/smsplus_libretro.c
+@@ -659,7 +659,7 @@ bool retro_load_game(const struct retro_game_info *info)
+    if (strcmp(strrchr(info->path, '.'), ".sg") == 0)
+       option.console = 5;
+ 
+-   /* Load ROM */
++   if (strcmp(strrchr(info->path, 46), ".gg") == 0) option.console = 3;
+    load_rom_mem((const char*)info->data, info->size);
+ 
+    log_cb(RETRO_LOG_INFO, "CRC : 0x%08X\n", cart.crc);
+diff --git a/source/render.c b/source/render.c
+index 1d0b947..159e7f6 100644
+--- a/source/render.c
++++ b/source/render.c
+@@ -34,6 +34,7 @@
+ */
+ 
+ #include "shared.h"
++#include "mini-tap.h"
+ /*** Vertical Counter Tables ***/
+ extern uint8_t *vc_table[2][3];
+ 
+@@ -366,6 +367,19 @@ void render_reset(void)
+ static int32_t prev_line = -1;
+ 
+ /* Draw a line of the display */
++static void tap_picture(int32_t line, int32_t y)
++{
++	struct { uint8_t reg[11], y, vscroll, mode, extended, kind, x, line; uint16_t ntab, satb, pgtab, coltab, sgtab; } r;
++	memset(&r, 0, sizeof r);
++	memcpy(r.reg, vdp.reg, 11);
++	r.y = y; r.vscroll = vdp.vscroll; r.mode = vdp.mode; r.extended = vdp.extended; r.line = line; r.x = bitmap.viewport.x;
++	r.kind = sms.console == CONSOLE_GG ? 1 : sms.console == CONSOLE_SMS ? 2 : IS_SMS ? 3 : 0;
++	r.ntab = vdp.mode > 7 ? vdp.ntab : vdp.pn; r.satb = vdp.mode > 7 ? vdp.satb : vdp.sa; r.pgtab = vdp.pg; r.coltab = vdp.ct; r.sgtab = vdp.sg;
++	tap_mem(0, vdp.vram, 0x4000);
++	tap_mem(1, pixel, 64);
++	tap_line(&r, sizeof r);
++}
++
+ void render_line(int32_t line)
+ {
+ 	int32_t view = 1;
+@@ -472,6 +486,7 @@ void render_line(int32_t line)
+ 		/* adjust output line */
+ 		vline -= top_border;
+ 		#ifndef _8BPP_COLOR
++		tap_picture(line, vline);
+ 		remap_8_to_16(vline);
+ 		#endif
+ 	}
+diff --git a/source/sound/maxim_sn76489/sn76489.c b/source/sound/maxim_sn76489/sn76489.c
+index 365ab3a..4ac3c7d 100644
+--- a/source/sound/maxim_sn76489/sn76489.c
++++ b/source/sound/maxim_sn76489/sn76489.c
+@@ -112,7 +112,39 @@ uint32_t SN76489_GetContextSize(void)
+     return sizeof(SN76489_Context);
+ }
+ 
++/* The chip's five voices: three squares, hiss, and the thin tone its noise voice can also make. Clock: the processor's. */
++void tap_psg(void)
++{
++	SN76489_Context *p = &SN76489[0];
++	const int32_t *loud = PSGVolumeValues[p->VolumeArray];
++	uint32_t t = vdp.line * 228;
++	int i;
++	static int was;
++	int still = 0;
++	/* Games play recordings by holding a tone still and moving its volume. */
++	for (i = 0; i < 3; i++) if (p->Registers[i * 2] <= PSG_CUTOFF) still += loud[p->Registers[i * 2 + 1]];
++	if (still != was) tap_dac(t, 0, still * 255 / (loud[0] * 3));
++	was = still;
++	for (i = 0; i < 3; i++) {
++		int v = p->Registers[i * 2] > PSG_CUTOFF ? loud[p->Registers[i * 2 + 1]] / 2 : 0;
++		tap_voice(t, i, p->Registers[i * 2] * 16, p->PSGStereo >> (i + 4) & 1 ? v : 0, p->PSGStereo >> i & 1 ? v : 0, 0);
++	}
++	{
++		int v = loud[p->Registers[7]] / (p->BoostNoise ? 2 : 4), l = p->PSGStereo >> 7 & 1 ? v : 0, r = p->PSGStereo >> 3 & 1 ? v : 0;
++		uint32_t step = (p->NoiseFreq == 0x80 ? p->Registers[4] : p->NoiseFreq) * 32;
++		int white = p->Registers[6] & 4;
++		tap_voice(t, 3, step, white ? l : 0, white ? r : 0, 13);
++		tap_voice(t, 4, step, white ? 0 : l, white ? 0 : r, 1);
++	}
++}
++
++static void write_register(int32_t which, int32_t data);
+ void SN76489_Write(int32_t which, int32_t data)
++{
++	write_register(which, data);
++	tap_psg();
++}
++static void write_register(int32_t which, int32_t data)
+ {
+     SN76489_Context *p = &SN76489[which];
+ 
+@@ -150,6 +182,7 @@ void SN76489_GGStereoWrite(int32_t which, int32_t data)
+ {
+     SN76489_Context *p = &SN76489[which];
+     p->PSGStereo=data;
++    tap_psg();
+ }
+ 
+ void SN76489_Update(int32_t which, int16_t **buffer, int32_t length)
+diff --git a/source/system.c b/source/system.c
+index e28c4d6..5abc6c2 100644
+--- a/source/system.c
++++ b/source/system.c
+@@ -31,6 +31,8 @@
+ */
+ 
+ #include "shared.h"
++#include "mini-tap.h"
++void tap_psg(void);
+ 
+ bitmap_t bitmap;
+ cart_t cart;
+@@ -63,6 +65,8 @@ void system_frame(uint32_t skip_render)
+ 	/* 3D glasses faking */
+ 	if (sms.glasses_3d) skip_render = sms.wram[0x1ffb];
+ 
++	vdp.line = 0;
++	tap_psg();
+ 	/* VDP register 9 is latched during VBLANK */
+ 	vdp.vscroll = vdp.reg[9];
+ 
+@@ -121,6 +125,7 @@ void system_frame(uint32_t skip_render)
+ 		SMSPLUS_sound_update(vdp.line);
+ 	}
+ 
++	tap_total(vdp.lpf * 228);
+ 	/* Adjust Z80 cycle count for next frame */
+ 	z80_cycle_count -= line_z80;
+ }

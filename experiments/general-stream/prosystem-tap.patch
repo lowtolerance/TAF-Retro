@@ -1,0 +1,96 @@
+diff --git a/core/Pokey.c b/core/Pokey.c
+index 3e83e16..e29b4e4 100644
+--- a/core/Pokey.c
++++ b/core/Pokey.c
+@@ -40,6 +40,9 @@
+  * ----------------------------------------------------------------------------
+  */
+ #include "Pokey.h"
++#include "Tia.h"
++#include "mini-tap.h"
++extern uint32_t tia_soundCntr;
+ #define POKEY_NOTPOLY5 0x80
+ #define POKEY_POLY4 0x40
+ #define POKEY_PURE 0x20
+@@ -177,7 +180,39 @@ void pokey_Reset(void)
+    pokey_filterSample[1] = 0;
+ }                           
+ 
++/* Each voice as a short waveform: what its counters and shift registers would give at this speed. */
++static void tap_pokey(void)
++{
++   int c;
++   for(c = 0; c < 4; c++)
++   {
++      const int how = pokey_audc[c], loud = how & POKEY_VOLUME_MASK, low = (c == 0 && (pokey_audctl & POKEY_CH1_CH2)) || (c == 2 && (pokey_audctl & POKEY_CH3_CH4));
++      const uint32_t div = pokey_divideMax[c];
++      const int on = loud && !low && !(how & POKEY_VOLUME_ONLY) && div < 0x7fffffff, hiss = on && !(how & (POKEY_PURE | POKEY_POLY4));
++      uint8_t wave[930]; int n, i, out = 0, p4 = 0, p5 = 0, gated = !(how & POKEY_NOTPOLY5);
++      if(on && !hiss)
++      {
++         n = how & POKEY_PURE ? (gated ? 62 : 2) : gated ? 465 : 15;
++         for(i = 0; i < n; i++)
++         {
++            p4 = (p4 + div) % POKEY_POLY4_SIZE; p5 = (p5 + div) % POKEY_POLY5_SIZE;
++            if(!gated || pokey_poly05[p5]) out = how & POKEY_PURE ? !out : pokey_poly04[p4];
++            wave[i] = out;
++         }
++         tap_wave(tia_soundCntr * 38, 16 + c, wave, n);
++      }
++      tap_voice(tia_soundCntr * 38, 2 + c, on ? (uint32_t)(div * (1193191.0 / 1787520) + 0.5) : 1000, on && !hiss ? loud : 0, on && !hiss ? loud : 0, 16 + c);
++      tap_voice(tia_soundCntr * 38, 6 + c, on ? (uint32_t)(div * (1193191.0 / 1787520) + 0.5) : 1000, hiss ? loud : 0, hiss ? loud : 0, 13);
++   }
++}
++
++static void write_register(uint16_t address, uint8_t value);
+ void pokey_SetRegister(uint16_t address, uint8_t value)
++{
++   write_register(address, value);
++   tap_pokey();
++}
++static void write_register(uint16_t address, uint8_t value)
+ {
+    uint8_t channel;
+    uint8_t channelMask;
+diff --git a/core/ProSystem.c b/core/ProSystem.c
+index 2f6da1e..e2ceee3 100644
+--- a/core/ProSystem.c
++++ b/core/ProSystem.c
+@@ -23,6 +23,7 @@
+  * Palette.c
+  * ----------------------------------------------------------------------------
+  */
++#include "mini-tap.h"
+ #include "ProSystem.h"
+ #include <string.h>
+ #include "Equates.h"
+@@ -119,6 +120,7 @@ void prosystem_ExecuteFrame(const uint8_t* input)
+          }
+       }
+       tia_Process(2);
++      if(maria_scanline == prosystem_scanlines) tap_total(prosystem_scanlines * 76);
+       if(cartridge_pokey_address)
+          pokey_Process(2);
+ 
+diff --git a/core/Tia.c b/core/Tia.c
+index 8ef77c0..698584b 100644
+--- a/core/Tia.c
++++ b/core/Tia.c
+@@ -40,6 +40,9 @@
+  * ----------------------------------------------------------------------------
+  */
+ #include "Tia.h"
++#define TAP_LOUD (cartridge_pokey_address ? 1 : 2) /* halved when a cartridge has a sound chip of its own */
++extern uint16_t cartridge_pokey_address;
++#include "tia-tap.h"
+ #define TIA_POLY4_SIZE 15
+ #define TIA_POLY5_SIZE 31
+ #define TIA_POLY9_SIZE 511
+@@ -128,6 +131,7 @@ void tia_Clear(void)
+ 
+ void tia_SetRegister(uint16_t address, uint8_t data)
+ {
++   tap_tia(tia_soundCntr * 38, address, data);
+    uint8_t channel;
+    uint8_t frequency;
+ 

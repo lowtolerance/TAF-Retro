@@ -2,7 +2,7 @@
 
 An experiment, December 2026. The game and its emulator run on the server. The client holds a 2D and sound engine that knows nothing about consoles, the draft in TAF's `experimental/render-by-instruction` branch. A translator on the server turns each frame into the engine's terms, checks the result against the emulator's picture, and patches any pixel that is wrong.
 
-NES, Game Boy, Game Boy Color, Game Boy Advance, Genesis and SNES work. DOS is in `../dos-stream` and PlayStation in `../psx-stream`. Nothing in TAF-Retro uses this yet.
+NES, Game Boy, Game Boy Color, Game Boy Advance, Genesis and SNES work. So do the seven simpler systems [below](#seven-simpler-systems). DOS is in `../dos-stream` and PlayStation in `../psx-stream`. Nothing in TAF-Retro uses this yet.
 
 ## Try it
 
@@ -11,7 +11,9 @@ NES, Game Boy, Game Boy Color, Game Boy Advance, Genesis and SNES work. DOS is i
     experiments/general-stream/build-gba.sh  # Game Boy Advance
     experiments/general-stream/build-md.sh   # Genesis
     experiments/general-stream/build-snes.sh # SNES
+    experiments/general-stream/build-mini.sh # The seven simpler systems
     node experiments/general-stream/check.mjs path/to/TAF/packages/taf-scene-draft some-game.gb 3000
+    node experiments/general-stream/check-mini.mjs path/to/TAF/packages/taf-scene-draft some-game.sms 1200
 
 The check presses random buttons and fails on any wrong pixel.
 
@@ -36,6 +38,29 @@ Picture and sound, binary packets, at about 60 frames a second. The wait column 
 - **Complete SNES games:** Super Mario World averaged 67 bytes a frame over 9,000 frames, World Dance Tour 63, EUC Thrills 27, Pink Wall 27 and Coquí 21. Every pixel matched.
 - The 39 programs, from Peter Lemon's public collection, cover rotation, scaling, windows, mosaic, blending, per-line effects and music. They are small demonstrations, not games.
 - The high SNES numbers are full-screen pictures of 40 to 55 KB, which take 7 to 9 seconds on a modem. The moving ones run at 4 to 52 bytes a frame, loading included.
+
+## Seven simpler systems
+
+One tap, `mini-tap.c`, serves seven emulators. 180 programs ran for 1,200 frames each with random buttons, and every pixel matched in all 216,000 frames.
+
+| System | Programs | Median bytes a frame | Largest average | Real games among them |
+| --- | ---: | ---: | ---: | --- |
+| CHIP-8, SUPER-CHIP, XO-CHIP | 94 | 7.0 | 130 | The whole TAF-Retro collection |
+| Atari 2600 | 42 | 7.2 | 323 | Small games and book examples |
+| Atari 7800 | 9 | 8.2 | 322 | Small samples |
+| PC Engine | 25 | 12.3 | 74 | **None.** HuC examples and our own test |
+| Master System | 4 | 5.8 | 21 | Raposa do Sol, 21 bytes |
+| Game Gear | 1 | 8.2 | 8 | **None.** One demo |
+| SG-1000 | 1 | 23 | 23 | **None.** Our own test |
+| Neo Geo Pocket | 2 | 24 | 24 | ngpc-rtype-trilogy, 24 bytes |
+| WonderSwan | 2 | | 278 | **None.** A hardware test at 16 bytes and our own test |
+
+- 100 bytes a frame is what 56k carries. Nine programs need more once running: one CHIP-8, six Atari 2600, two Atari 7800. `ws-test`, which is deliberately noise, does too.
+- CHIP-8 and the Ataris go out as a painted screen, with a background color for each line. Nothing is sent as Atari sprites yet, so many objects moving at once are expensive. That is the next thing to fix.
+- Patches were needed in `sg-test` (160 frames), `tunnel.gg` (3) and `ws-test` (1,046, about 115 pixels each). The cause has not been found.
+- `tests/` holds the source of the three test programs written for this: `cl65 -t pce -O`, `nasm -f bin`, and SDCC with devkitSMS's SGlib.
+
+Sound, against the emulator in frequency bands: most programs that make any are 0.3 to 2.4 dB off. Raposa do Sol is 5.6, and eleven others are between 3.8 and 24. The ones examined play very short beeps, where a difference in timing counts heavily, but not all were examined. **Nobody has listened to any of it.** Not covered: PC Engine pitch wobble and CD audio, Master System FM, joined POKEY channels. WonderSwan's Hyper Voice is written but untested.
 
 ## Super FX
 
@@ -98,6 +123,9 @@ See-through layers in any order, sprites of any size, tables that change scroll,
 | `*-tap.*`, `*-log.mjs`, `build-*.sh` | Log what the real hardware is about to use |
 | `superfx.c`, `check-superfx.py` | The Super FX chip and its test |
 | `column-test.py` | Makes a column scrolling test |
+| `mini-tap.*`, `tia-tap.h`, `mini-log.mjs` | One tap and log for the seven simpler systems |
+| `mini-tiles.mjs`, `mini-screen.mjs`, `mini-sound.mjs` | Their tile pictures, painted pictures and sound |
+| `check-mini.mjs` | The same check for them |
 | `codec.mjs` | Opus, when it is installed |
 | `check.mjs` | Play, rebuild, compare |
 
@@ -111,4 +139,4 @@ Read a game's own README first, not only its license. Some authors ask that thei
 
 ## License
 
-GPL-2.0-or-later, with exceptions that follow the emulators they change: `gambatte-tap.patch` is GPL-2.0-only, and `clownmdemu-tap.patch`, `md-tap.c` and `md-tap.h` are AGPL-3.0-or-later. `lakesnes-tap.patch` is MIT. `mgba-tap.patch`, `gba-tap.c` and `gba-tap.h` are MPL-2.0. All of this stays on the server. The engine in TAF contains no emulator code.
+GPL-2.0-or-later, with exceptions that follow the emulators they change: `gambatte-tap.patch` is GPL-2.0-only, and `clownmdemu-tap.patch`, `md-tap.c` and `md-tap.h` are AGPL-3.0-or-later. `lakesnes-tap.patch` is MIT. `chip8-tap.patch`, and the patches for the other simple systems, follow the code they change. `mgba-tap.patch`, `gba-tap.c` and `gba-tap.h` are MPL-2.0. All of this stays on the server. The engine in TAF contains no emulator code.

@@ -1,0 +1,112 @@
+diff --git a/mednafen/wswan/gfx.c b/mednafen/wswan/gfx.c
+index b534559..e3678c7 100644
+--- a/mednafen/wswan/gfx.c
++++ b/mednafen/wswan/gfx.c
+@@ -22,6 +22,7 @@
+ 
+ #include "wswan.h"
+ #include "gfx.h"
++#include "mini-tap.h"
+ #include "interrupt.h"
+ #include "wswan-memory.h"
+ #include "v30mz.h"
+@@ -510,6 +511,20 @@ static void DrawSprites(uint8 *line, const uint8 *foreground)
+    }
+ }
+ 
++/* Colors as they will be shown: 16 palettes of 16, then what is behind everything. */
++static void tap_picture(void)
++{
++   uint16 c[257]; uint8 r[20]; int i;
++   memset(c, 0, sizeof c);
++   if(wsVMode) { for(i = 0; i < 256; i++) c[i] = ColorMapC[i]; c[256] = ColorMapC[BGColor]; }
++   else { for(i = 0; i < 64; i++) c[(i >> 2) * 16 + (i & 3)] = ColorMapG[wsColors[wsMonoPal[i >> 2][i & 3]] & 15]; c[256] = ColorMapG[wsColors[BGColor & 7] & 15]; }
++   r[0] = wsLine; r[1] = wsVMode; r[2] = (LCDControl & 1) ? DispControl : DispControl & ~7; r[3] = FGBGLoc & (wsVMode ? 0xFF : 0x77);
++   r[4] = BGXScroll; r[5] = BGYScroll; r[6] = FGXScroll; r[7] = FGYScroll; memcpy(r + 8, FGWindow, 4); memcpy(r + 12, SPRWindow, 4);
++   r[16] = SpriteCountCache[FrameWhichActive]; r[17] = r[18] = r[19] = 0;
++   tap_mem(0, wsRAM, 65536); tap_mem(1, c, sizeof c); tap_mem(2, SpriteTable[FrameWhichActive], 512);
++   tap_line(r, sizeof r);
++}
++
+ static void wsScanline(uint16 *target, int step, int depth)
+ {
+    uint8 line[LINE_SIZE];
+@@ -551,6 +566,7 @@ static void wsScanline(uint16 *target, int step, int depth)
+    if(sprites)
+       DrawSprites(line, foreground);
+ 
++   tap_picture();
+    if(depth == 24)
+    {
+       uint32 *target32 = (uint32*)target;
+@@ -641,8 +657,10 @@ static void CopySprites(void)
+ }
+ 
+ /* Interrupts come as the line counter changes, 32 cycles before the rest */
++void WSwan_TapSound(void);
+ static void BeginLine(void)
+ {
++   WSwan_TapSound();
+    if(wsLine == LineCompare)
+       WSwan_Interrupt(WSINT_LINE_HIT);
+ 
+diff --git a/mednafen/wswan/sound.c b/mednafen/wswan/sound.c
+index fd1957d..5d75d4b 100644
+--- a/mednafen/wswan/sound.c
++++ b/mednafen/wswan/sound.c
+@@ -20,6 +20,8 @@
+ 
+ #include "wswan.h"
+ #include "sound.h"
++#include "mini-tap.h"
++static void tap_psg(int fed);
+ #include "v30mz.h"
+ #include "wswan-memory.h"
+ #include "../state_inline.h"
+@@ -348,10 +350,38 @@ void WSwan_HyperVoiceTick(void)
+          HVoiceOutput[1] = HyperVoiceScale(HyperVoice[1]);
+       HVoiceChanged = 0;
+       WSwan_SoundUpdate();
++      tap_psg(2);
+    }
+ }
+ 
++/* Four voices with waveforms, then hiss. The second voice can also play a recording, and so can the Hyper Voice. */
++static void tap_psg(int fed)
++{
++   uint32 t = v30mz_system_time; int c, on = output_control & 9;
++   for(c = 0; c < 4; c++)
++   {
++      const uint8 *p = &wsRAM[(SampleRAMPos << 6) + (c << 4)]; uint8 wave[32]; int i;
++      const int step = 2048 - period[c], L = volume[c] >> 4, R = volume[c] & 15;
++      int hiss = c == 3 && (control & 0x80), hiss_kind;
++      const int plays = on && (control >> c & 1) && step > 4 && !hiss && !(c == 1 && (control & 0x20));
++      for(i = 0; i < 32; i++) wave[i] = p[i >> 1] >> (i & 1 ? 4 : 0) & 15;
++      if(plays) tap_wave(t, c, wave, 32);
++      tap_voice(t, c, step, plays ? L * 4 : 0, plays ? R * 4 : 0, c);
++      if(c == 3) { hiss_kind = noise_control & 7; hiss = hiss && on && (control & 8) && (noise_control & 16); tap_voice(t, 4, step, hiss && !hiss_kind ? L * 60 : 0, hiss && !hiss_kind ? R * 60 : 0, 7); tap_voice(t, 5, step, hiss && hiss_kind ? L * 4 : 0, hiss && hiss_kind ? R * 4 : 0, 8 + hiss_kind); }
++   }
++   if(fed == 1) tap_dac(t, 0, on ? volume[1] : 0);
++   if(fed == 2) tap_dac(t, 0, on ? ((HVoiceOutput[0] >> 8) + 128) & 255 : 128);
++}
++
++void WSwan_TapSound(void) { tap_psg(0); }
++
++static void write_register(uint32 A, uint8 V);
+ void WSwan_SoundWrite(uint32 A, uint8 V)
++{
++   write_register(A, V);
++   tap_psg(A == 0x89 && (control & 0x20) ? 1 : 0);
++}
++static void write_register(uint32 A, uint8 V)
+ {
+    WSwan_SoundUpdate();
+ 
+@@ -477,6 +507,7 @@ int32 WSwan_SoundFlush(int16 *SoundBuf, int32 MaxFrames)
+    int32 FrameCount;
+ 
+    WSwan_SoundUpdate();
++   tap_total(last_ts);
+ 
+    Blip_Buffer_end_frame(&sbuf[0], last_ts);
+    Blip_Buffer_end_frame(&sbuf[1], last_ts);

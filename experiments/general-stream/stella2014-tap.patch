@@ -1,0 +1,28 @@
+diff --git a/stella/src/common/Sound.cxx b/stella/src/common/Sound.cxx
+index 6decc9e..86a49b0 100644
+--- a/stella/src/common/Sound.cxx
++++ b/stella/src/common/Sound.cxx
+@@ -17,6 +17,7 @@
+ // $Id: Sound.cxx 2838 2014-01-17 23:34:03Z stephena $
+ //============================================================================
+ 
++#include "tia-tap.h"
+ #include <sstream>
+ #include <cmath>
+ 
+@@ -149,6 +150,7 @@ void Sound::setChannels(uint32_t channels)
+ // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+ void Sound::set(uint16_t addr, uint8_t value, int32_t cycle)
+ {
++  tap_tia(cycle < 0 ? 0 : cycle, addr, value);
+   // Record how many CPU cycles have passed since the last register write.
+   // All queue timing is integer CPU cycles: the TIA emits exactly one
+   // audio sample every 38 CPU cycles (2 samples per 76-cycle scanline,
+@@ -180,6 +182,7 @@ void Sound::processFragment(int16_t* stream, uint32_t length)
+   const uint32_t CYCLES_PER_SAMPLE = 38;
+ 
+   uint64_t streamLengthCycles = (uint64_t)length * CYCLES_PER_SAMPLE;
++  tap_total(streamLengthCycles);
+   uint64_t queuedCycles = myRegWriteQueue.durationCycles();
+   if(queuedCycles > streamLengthCycles)
+   {

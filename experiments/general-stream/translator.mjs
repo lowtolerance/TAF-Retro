@@ -36,8 +36,8 @@ export class Translator {
       view.draw(g2, cut(l2));
       const alt = this.#wrong(want);
       if (alt.count < bad.count) { groups = g2; list = cut(l2); bad = alt; this.stats.split++; }
-      // Tiles found on a rejected try are already counted as sent, so they have to go out anyway.
-      else { this.#restore(after); const had = new Set(groups[0]); groups[0].unshift(...g2.flat().filter(e => (e.k === 'tiles' || e.k === 'redraw') && !had.has(e)).flatMap(e => (e.k === 'tiles' ? [e] : e.at.map((at, i) => ({ k: 'tiles', at, data: [e.data[i]], depth: e.depth }))))); }
+      // Tiles found on a rejected try are already counted as sent, so they have to go out anyway. Last, because redraws before them look at old artwork.
+      else { this.#restore(after); const had = new Set(groups[0]); groups[0].push(...g2.flat().filter(e => (e.k === 'tiles' || e.k === 'redraw') && !had.has(e)).flatMap(e => (e.k === 'tiles' ? [e] : e.at.map((at, i) => ({ k: 'tiles', at, data: [e.data[i]], depth: e.depth }))))); }
     }
     const s = this.stats;
     s.frames++; s.pixels += bad.count; s.worst = Math.max(s.worst, bad.count);
@@ -60,8 +60,9 @@ export class Translator {
     else { const live = new Set(this.view.bank); for (const [k, v] of this.known) if (!live.has(v)) { this.known.delete(k); at = v; break; } }
     this.known.set(key, at);
     const depth = this.depth?.(n), px = this.pixels(raw, n), e = { k: 'tiles', at, data: [px], depth }, p = uploads.at(-1);
-    this.view.edit(e);
+    // Artwork on its way to a redraw waits: the difference has to be taken from what the client still holds.
     if (uploads.fresh) { uploads.push({ n, at, px, depth: depth ?? this.setup.depth }); return at; }
+    this.view.edit(e);
     if (p && p.depth === depth && p.at + p.data.length === at) p.data.push(px); else uploads.push(e);
     return at;
   }
