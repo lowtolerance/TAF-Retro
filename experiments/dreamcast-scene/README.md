@@ -16,6 +16,14 @@ Each corner arrives as x/z, y/z and 1/z. That is enough to undo the division and
 
 `recover.hpp` does this. `recover.test.cpp` checks it on shapes whose movement is known.
 
+## Now SCENE3
+
+Live play and `check.mjs` use [SCENE3](../gamecube-scene/SCENE3.md), the format of every console here, through `../gamecube-scene/plain.mjs`. It gained one thing for this: see-through faces sorted by distance, which a client announces as `SORT1`. Fog tables become the nearest of its five fog curves. Linear and exponential tables fit within 3%, and `check.mjs` says when one does not.
+
+Dreamcrawler, 24 seconds: 96 bytes a picture as SCENE2 and 106 as SCENE3, with the same picture and live speed. Glass, both fogs, second colors, cutouts and bending models were compared on made-up scenes, in Relay's `tests/plain.cpp`.
+
+**In The Line Of Fire's level and `sample.c` have not been run through SCENE3.** The results below are SCENE2's.
+
 ## Results
 
 Recorded play, picture only, drawn by Relay's own renderer and compared with Flycast at 640 by 480.
@@ -54,7 +62,7 @@ In The Line Of Fire is a hard case: it sends the whole level, seen or not, as up
 
 ## Play live
 
-Relay needs `SCENE2`, from its `experimental/rbi-dreamcast` branch.
+Relay needs `SCENE3`, `SWARM1` and `SORT1`, from its `experimental/scene3-together` branch.
 
     experiments/dreamcast-scene/build.sh
     npm install --no-save opusscript@0.1.1
@@ -83,7 +91,7 @@ The last number draws every sixtieth picture with Flycast too, for comparison. L
 | `check.mjs`, `log.mjs`, `recover.test.cpp` | Tests |
 | `sample/sample.c` | A small Dreamcast scene to test with, built with KallistiOS |
 
-The encoder and its client half are shared with the N64, in `../n64-scene`. [SCENE2.md](SCENE2.md) describes what version 2 adds.
+The encoder and its client half are in `../gamecube-scene`. [SCENE2.md](SCENE2.md) describes the older format.
 
 ## Programs used
 
@@ -91,4 +99,4 @@ The encoder and its client half are shared with the N64, in `../n64-scene`. [SCE
 
 ## License
 
-GPL-2.0-or-later, like Flycast. `../n64-scene/encoder.mjs` and `scene.js` stay MIT.
+GPL-2.0-or-later, like Flycast. The encoder and client half stay MIT.

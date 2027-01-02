@@ -6,7 +6,7 @@ A client advertises `SCENE3`. The setup is `{"setup":{"scene":3,"size":[640,480]
 
 `u` is an unsigned number, 7 bits to a byte, low bits first. `s` is a signed one: 0, -1, 1, -2 and so on. `f` is a little-endian float and `word` four bytes, high first. Packets are raw Deflate, with the last 32 KB as the dictionary.
 
-A client that also advertises `SWARM1` takes the two additions marked with it: models that move by themselves, and triangles left out of a call. Packets that use neither are as before, byte for byte.
+A client that also advertises `SWARM1` takes the two additions marked with it: models that move by themselves, and triangles left out of a call. Packets that use neither are as before, byte for byte. `SORT1` allows one more key in a style.
 
 ## Packet
 
@@ -77,6 +77,7 @@ Every key is required. Colors count from 0 to 255.
 | `cull` | 0 none, 1 counterclockwise on screen, 2 clockwise, 3 both |
 | `fog` | null, or kind, flat, a, b, c and a color |
 | `box` | Left, top, right, bottom |
+| `sort` | `SORT1`, and may be left out. 1 draws neighboring calls that have it face by face, by their farthest corner, farthest first. Equally far ones, to about 1 part in 6,000, keep their order |
 
 Comparisons: 0 never, 1 less, 2 equal, 3 less or equal, 4 greater, 5 different, 6 greater or equal, 7 always. Depth runs from 0 near to 1 far in 24 bits.
 

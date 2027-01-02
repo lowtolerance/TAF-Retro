@@ -24,16 +24,17 @@ function inverse(a) {
 }
 export const KINDS = ['art', 'meshes', 'styles', 'eyes'], BUDGET = { art: 2048, texels: 8 << 20, meshes: 8192, corners: 1 << 20, styles: 2048, eyes: 2048 };
 export class Encoder {
-  constructor({ limit = 0.35, budget = {} } = {}) { Object.assign(this, { limit, budget: { ...BUDGET, ...budget }, clock: 0, back: null, kept: KINDS.map(() => new Map()), known: KINDS.map(() => new Map()), made: KINDS.map(() => 0), held: new Map(), cells: [], nodes: [], draws: [], past: Buffer.alloc(0), sizes: {}, laws: { known: new Map(), next: 0 } }); }
+  constructor({ limit = 0.35, grain = 600, budget = {} } = {}) { Object.assign(this, { limit, grain, // grain: how finely steps are counted. More costs digits, and less makes steady movement drift
+     budget: { ...BUDGET, ...budget }, clock: 0, back: null, kept: KINDS.map(() => new Map()), known: KINDS.map(() => new Map()), made: KINDS.map(() => 0), held: new Map(), cells: [], nodes: [], draws: [], past: Buffer.alloc(0), sizes: {}, laws: { known: new Map(), next: 0 } }); }
   frame(f) {
-    const art = new Out(), shapes = new Out(), bends = new Out(), styles = new Out(), eyes = new Out(), cells = new Out(), list = new Out(), moves = new Out(), count = [0, 0, 0, 0]; let nb = 0, nc = 0; this.clock++;
+    const art = new Out(), shapes = new Out(), bends = new Out(), styles = new Out(), eyes = new Out(), cells = new Out(), list = new Out(), moves = new Out(), count = [0, 0, 0, 0]; let nb = 0, nc = 0; this.clock++; if (f.limit) this.limit = f.limit; if (f.grain) this.grain = f.grain;
     const find = (kind, k, size, write) => { let i = this.known[kind].get(k); const kept = this.kept[kind]; if (i === undefined) { this.known[kind].set(k, i = this.made[kind]++); kept.set(i, { k, size, used: 0 }); count[kind]++; write(i); } kept.get(i).used = this.clock; return i; };
     const mesh = m => { if (!m.bounds) box(m); let fresh = false; const i = find(1, m.id, m.tris.length, i => { shape(shapes, m); this.held.set(i, { m: { ...m }, before: null }); fresh = true; }); if (!fresh && this.held.get(i).m.rev !== m.rev) nb += edit(bends, i, this.held.get(i), m); return i; };
     // Swarms move on both ends whether or not they are drawn, so all of them are named in every picture. One the client has not met is sent whole, unless it is new here too (fresh), when its changes say it all.
     const swarm = new Out(); if (f.swarms?.length) { const q = f.swarms.map(s => { const n = this.made[1], id = mesh(s.mesh); return this.made[1] > n && !s.fresh ? { id, births: s.mesh.swarm.all(), fixes: [] } : { id, births: s.births, fixes: s.fixes }; }); if (q.some(s => s.births.length || s.fixes.length)) swarms.write(swarm, q, this.laws); }
     const now = f.draws.map(d => {
       const k = (d.eye.k ??= d.eye.P.join() + '/' + d.eye.view.join());
-      return { style: find(2, d.style, 0, () => styles.text(d.style)), mesh: mesh(d.mesh), tex: d.art.map(t => (t ? find(0, t.id, t.w * t.h, () => picture(art, t)) + 1 : 0)), colors: d.colors, eye: find(3, k, 0, () => { d.eye.P.forEach(v => eyes.f(v)); d.eye.view.forEach(v => eyes.f(v)); }), want: d.mats, bounds: d.mesh.bounds, P: d.eye.P, view: d.eye.view, cells: [d.lamps, d.paths], hide: d.hide ?? [] };
+      return { style: find(2, d.style, 0, () => styles.text(d.style)), mesh: mesh(d.mesh), tex: d.art.map(t => (t ? find(0, t.id, t.w * t.h, () => picture(art, t)) + 1 : 0)), colors: d.colors, eye: find(3, k, 0, () => { d.eye.P.forEach(v => eyes.f(v)); d.eye.view.forEach(v => eyes.f(v)); }), want: d.mats, bounds: d.mesh.bounds, P: d.eye.P, view: d.eye.weigh ?? d.eye.view, cells: [d.lamps, d.paths], hide: d.hide ?? [] };
     });
     // Line the drawing list up with the last one.
     const old = this.draws, key = q => (q.key ??= q.style + '/' + q.mesh + '/' + q.tex), pairs = [], runs = []; let i = 0, j = 0;
@@ -81,7 +82,7 @@ export class Encoder {
     const put = new Map(fresh), jobs = new Map(), gather = (j, q) => { const had = j.at.find(a => a.P === q.P && a.view === q.view); if (had) had.b = around(had.b, q.bounds); else j.at.push({ b: q.bounds, P: q.P, view: q.view }); };
     for (const q of now) q.nodes.forEach((n, i) => { const j = jobs.get(n) ?? { n, want: q.want[i], at: [] }; gather(j, q); jobs.set(n, j); });
     let todo = []; for (const j of jobs.values()) { if (put.has(j.n)) continue; const had = this.nodes[j.n]; if (j.want.every((v, i) => Math.fround(v) === had[i])) continue; j.goal = points(j, j.want); if (wrong(j, had, this.limit) > this.limit) todo.push(j); } const moves = [], which = new Map();
-    const shift = j => Math.max(0, Math.min(40, Math.floor(Math.log2(Math.max(1e-6, j.goal.near * this.limit / 600))) + 8));
+    const shift = j => Math.max(0, Math.min(40, Math.floor(Math.log2(Math.max(1e-6, j.goal.near * this.limit / this.grain))) + 8));
     const fit = (j, general) => { const v = inverse(this.nodes[j.n]); if (!v) return null; const D = mul(v, j.want), k = shift(j), t = step(k), tr = D[0] + D[5] + D[10] + 1; if (!general) { if (tr < 0.5) return null; return { k, v: [(D[6] - D[9]) / tr, (D[8] - D[2]) / tr, (D[1] - D[4]) / tr].map(x => Math.round(x * TURN)).concat([D[12], D[13], D[14]].map(x => Math.round(x / t))) }; } return { k, v: [D[0] - 1, D[1], D[2], D[4], D[5] - 1, D[6], D[8], D[9], D[10] - 1].map(x => Math.round(x * GENERAL)).concat([D[12], D[13], D[14]].map(x => Math.round(x / t))) }; };
     while (todo.length && moves.length < 250) {
       const tries = [], stride = Math.max(1, Math.floor(todo.length / 6));
@@ -92,7 +93,7 @@ export class Encoder {
     for (const j of todo) fresh.push([j.n, j.want]);
     o.u(fresh.length); for (const [n, m] of fresh) {
       o.u(n); const j = jobs.get(n); j.goal = points(j, m); let big = 0; for (let i = 0; i < 12; i++) if (i % 4 !== 3) big = Math.max(big, Math.abs(m[i]));
-      const top = big ? Math.max(-60, Math.ceil(Math.log2(big))) : 0, far = Math.ceil(Math.log2(Math.max(1e-9, Math.abs(m[12]), Math.abs(m[13]), Math.abs(m[14])))) - 36, t0 = Math.floor(Math.log2(j.goal.near * this.limit / 600)); let k, v, M;
+      const top = big ? Math.max(-60, Math.ceil(Math.log2(big))) : 0, far = Math.ceil(Math.log2(Math.max(1e-9, Math.abs(m[12]), Math.abs(m[13]), Math.abs(m[14])))) - 36, t0 = Math.floor(Math.log2(j.goal.near * this.limit / this.grain)); let k, v, M;
       for (let bits = 10; bits <= 24; bits++) { k = [top - bits, Math.max(Math.min(t0, t0 + 10 - bits), far)]; v = [0, 1, 2, 4, 5, 6, 8, 9, 10].map(i => Math.round(m[i] / 2 ** k[0])).concat([12, 13, 14].map(i => Math.round(m[i] / 2 ** k[1]))); M = place(k, v); if (wrong(j, M, this.limit) <= this.limit * 0.5) break; }
       k.forEach(x => o.s(x)); v.forEach(x => o.s(x)); this.nodes[n] = M;
     }
@@ -102,10 +103,12 @@ export class Encoder {
 }
 function box(m) { const lo = [1e30, 1e30, 1e30], hi = [-1e30, -1e30, -1e30], k = 2 ** m.exp; for (let i = 0; i < m.pos.length; i++) { const v = m.pos[i] * k, c = i % 3; if (v < lo[c]) lo[c] = v; if (v > hi[c]) hi[c] = v; } m.bounds = [lo, hi]; }
 const around = ([a, b], [c, d]) => [a.map((v, i) => Math.min(v, c[i])), b.map((v, i) => Math.max(v, d[i]))];
+// The same for a projection that holds the camera too: depth is a distance times one number plus another.
+function cut(P) { const d = P[3] * P[3] + P[7] * P[7] + P[11] * P[11]; if (!d) return 1; const a = (P[2] * P[3] + P[6] * P[7] + P[10] * P[11]) / d, b = P[14] - a * P[15]; return Math.max(1e-6, -b / (1 + a) * 0.999 || 0); }
 // Where the corners of everything a matrix carries land on screen.
 function points(j, M) {
   const at = new Float64Array(j.at.length * 24), least = []; let near = Infinity, i = 0;
-  for (const { b: [lo, hi], P } of j.at) { const m = mul(M, P); let far = 0; for (let k = 0; k < 8; k++, i += 3) { const x = k & 1 ? hi[0] : lo[0], y = k & 2 ? hi[1] : lo[1], z = k & 4 ? hi[2] : lo[2], w = x * m[3] + y * m[7] + z * m[11] + m[15]; at[i] = x * m[0] + y * m[4] + z * m[8] + m[12]; at[i + 1] = x * m[1] + y * m[5] + z * m[9] + m[13]; at[i + 2] = w; if (w > far) far = w; } const close = P[11] ? Math.max(1e-6, Math.abs(P[14] / (P[10] - 1)) * 0.999 || 0) : 1; least.push(close); for (let k = i - 24; k < i; k += 3) near = Math.min(near, Math.max(at[k + 2], close)); } // close: the near plane
+  for (const { b: [lo, hi], P } of j.at) { const m = mul(M, P); let far = 0; for (let k = 0; k < 8; k++, i += 3) { const x = k & 1 ? hi[0] : lo[0], y = k & 2 ? hi[1] : lo[1], z = k & 4 ? hi[2] : lo[2], w = x * m[3] + y * m[7] + z * m[11] + m[15]; at[i] = x * m[0] + y * m[4] + z * m[8] + m[12]; at[i + 1] = x * m[1] + y * m[5] + z * m[9] + m[13]; at[i + 2] = w; if (w > far) far = w; } const close = P[3] || P[7] || P[15] ? cut(P) : P[11] ? Math.max(1e-6, Math.abs(P[14] / (P[10] - 1)) * 0.999 || 0) : 1; least.push(close); for (let k = i - 24; k < i; k += 3) near = Math.min(near, Math.max(at[k + 2], close)); } // close: the near plane
   return { at, least, near: Number.isFinite(near) ? near : 1 };
 }
 function sides(u, v, z) { const w = z * 1.1; return (u > w) | ((u < -w) << 1) | ((v > w) << 2) | ((v < -w) << 3) | ((w <= 0) << 4); }

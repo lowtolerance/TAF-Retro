@@ -2,7 +2,7 @@
 // Plays a game live in Relay: node live.mjs game.z64 [port]. One caller at a time, from this computer only.
 // Needs ./tap, built as README.md says, and a checkout of the RBI project. RBI_ROOT points at it.
 import { createServer } from 'node:net'; import { spawn } from 'node:child_process'; import { resolve } from 'node:path'; import { pathToFileURL } from 'node:url'; import { setTimeout as delay } from 'node:timers/promises';
-import { Reader } from './reader.mjs'; import { Encoder } from './encoder.mjs'; import { join } from './scene.js'; import { Sound } from './sound.mjs'; import { family } from './pairs.mjs'; import { Controls } from '../n64-stream/controls.mjs';
+import { Reader } from './reader.mjs'; import { Encoder } from '../gamecube-scene/encoder.mjs'; import { Plain } from '../gamecube-scene/plain.mjs'; import { join } from './scene.js'; import { Sound } from './sound.mjs'; import { family } from './pairs.mjs'; import { Controls } from '../n64-stream/controls.mjs';
 const { probe, setup, frame, end, reply } = await import(pathToFileURL(resolve(process.env.RBI_ROOT || new URL('../../../RBI', import.meta.url).pathname, 'transport.mjs')));
 const [, , rom, port = '4764'] = process.argv; if (!rom) throw Error('Usage: node live.mjs game.z64 [port]');
 // SOUND=0 turns sound off. Any other number is bits a second.
@@ -27,7 +27,7 @@ class Core {
   close() { this.kid.kill(); }
 }
 async function play(socket) {
-  const keys = new Controls(), core = new Core(), stats = { scenes: 0, sent: 0, skipped: 0, bytes: 0, sound: 0, quiet: 0, resets: 0 }; let text = '', open = true, id = 0, seq = 0, ready = false, waiting = 0, encoder = null, gamma = 0, failed = false, width = 320, answered = 0, pieces = [], sound = null;
+  const keys = new Controls(), core = new Core(), stats = { scenes: 0, sent: 0, skipped: 0, bytes: 0, sound: 0, quiet: 0, resets: 0 }; let text = '', open = true, id = 0, seq = 0, ready = false, waiting = 0, encoder = null, gamma = 0, failed = false, plain = null, answered = 0, pieces = [], sound = null;
   socket.on('close', () => { open = false; }); socket.on('error', () => { open = false; });
   socket.on('data', b => {
     keys.input(b); text = (text + b.toString('latin1')).slice(-4096);
@@ -35,10 +35,10 @@ async function play(socket) {
   });
   const until = async (what, ms) => { for (const stop = performance.now() + ms; open && !what();) { if (performance.now() > stop) return false; await delay(2); } return open; };
   // A new scene starts from nothing, so the next packet carries everything in the picture.
-  const start = async () => { id++; seq = 0; ready = failed = false; encoder = new Encoder(); socket.write(setup({ scene: 1, size: [width, width * 3 / 4], ...(sound ? { sound: 2 } : {}) }, [], id)); return until(() => ready || failed, 5000).then(ok => ok && ready); };
+  const start = async () => { id++; seq = 0; ready = failed = false; encoder = new Encoder(); plain = new Plain(); socket.write(setup({ scene: 3, size: [640, 480], ...(sound ? { sound: 2 } : {}) }, [], id)); return until(() => ready || failed, 5000).then(ok => ok && ready); };
   try {
     socket.write(probe); let tokens; if (!await until(() => (tokens = /\x1bP>\|([ -~]*)\x1b\\/.exec(text)), 5000)) return;
-    if (!tokens[1].split(' ').includes('SCENE1')) { socket.end('This needs a Relay build with SCENE1.\r\n'); return; }
+    if (!tokens[1].split(' ').includes('SCENE3')) { socket.end('This needs a Relay build with SCENE3.\r\n'); return; }
     if (BITS) sound = await Sound.open(BITS).catch(() => { console.error('opusscript is not installed, so there is no sound.'); return null; });
     socket.write('\x1b[>11u'); if (!await start()) return;
     const reader = new Reader(), kinds = new Map(); let due = performance.now(), tick = 0;
@@ -51,10 +51,8 @@ async function play(socket) {
       if (pieces.length && ((waiting && performance.now() - answered > 500) || socket.writableLength > 65536)) { stats.quiet += pieces.length; pieces = []; }
       const take = () => { const p = pieces.splice(0, 8); stats.sound += p.reduce((n, b) => n + b.length, 0); return p; };
       for (const s of scenes) {
-        // Games can switch to high resolution. The scene then starts again in the new size.
-        const wide = s.width > 480 ? 640 : 320; if (s.draws.length && wide !== width) { width = wide; if (!await start()) return; waiting = 0; }
         stats.scenes++; if (waiting >= WINDOW) { stats.skipped++; continue; }
-        s.gamma = gamma; if (!waiting) answered = performance.now(); const packet = sound ? join(take(), encoder.frame(s)) : encoder.frame(s), bytes = Buffer.alloc(8); bytes.writeUInt32LE(tick); bytes.writeUInt32LE(mask, 4);
+        s.gamma = gamma; if (!waiting) answered = performance.now(); const scene = encoder.frame(plain.frame(s)), packet = sound ? join(take(), scene) : scene, bytes = Buffer.alloc(8); bytes.writeUInt32LE(tick); bytes.writeUInt32LE(mask, 4);
         const wire = frame(packet, id, ++seq, { kind: 'snapshot', bytes }); stats.sent++; stats.bytes += wire.length; waiting++; socket.write(wire + '\x1b[5n');
       }
       if (pieces.length) { const wire = frame(join(take()), id, ++seq); stats.bytes += wire.length; socket.write(wire); }

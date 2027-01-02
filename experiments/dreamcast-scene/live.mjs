@@ -2,7 +2,7 @@
 // Plays a game live in Relay: node live.mjs game.cue [port]. One caller at a time, from this computer only.
 // Needs tap and Flycast, built by build.sh, and a checkout of the RBI project. RBI_ROOT points at it.
 import { createServer } from 'node:net'; import { spawn } from 'node:child_process'; import { resolve } from 'node:path'; import { pathToFileURL, fileURLToPath } from 'node:url'; import { setTimeout as delay } from 'node:timers/promises';
-import { Reader } from './reader.mjs'; import { Encoder } from '../n64-scene/encoder.mjs'; import { join } from '../n64-scene/scene.js'; import { Sound } from '../n64-scene/sound.mjs'; import { Controls } from '../n64-stream/controls.mjs';
+import { Reader } from './reader.mjs'; import { Encoder } from '../gamecube-scene/encoder.mjs'; import { Plain } from '../gamecube-scene/plain.mjs'; import { join } from '../n64-scene/scene.js'; import { Sound } from '../n64-scene/sound.mjs'; import { Controls } from '../n64-stream/controls.mjs';
 const { probe, setup, frame, end, reply } = await import(pathToFileURL(resolve(process.env.RBI_ROOT || new URL('../../../RBI', import.meta.url).pathname, 'transport.mjs')));
 const [, , game, port = '4765'] = process.argv; if (!game) throw Error('Usage: node live.mjs game.cue [port]');
 const BITS = Number(process.env.SOUND ?? 48000), WINDOW = 3; // pictures the caller may not have answered for yet
@@ -24,17 +24,17 @@ class Core {
   close() { this.kid.kill(); }
 }
 async function play(socket) {
-  const keys = new Pad(), core = new Core(), stats = { scenes: 0, sent: 0, skipped: 0, bytes: 0, sound: 0, quiet: 0, resets: 0 }; let text = '', open = true, id = 0, seq = 0, ready = false, waiting = 0, encoder = null, failed = false, answered = 0, pieces = [], sound = null;
+  const keys = new Pad(), core = new Core(), stats = { scenes: 0, sent: 0, skipped: 0, bytes: 0, sound: 0, quiet: 0, resets: 0 }; let text = '', open = true, id = 0, seq = 0, ready = false, waiting = 0, encoder = null, plain = null, failed = false, answered = 0, pieces = [], sound = null;
   socket.on('close', () => { open = false; }); socket.on('error', () => { open = false; });
   socket.on('data', b => {
     keys.input(b); text = (text + b.toString('latin1')).slice(-4096);
     for (let m; (m = /\x1b\[0n|\x1b_RBI1;[AN];\d+;\d+\x1b\\/.exec(text));) { text = text.slice(m.index + m[0].length); if (m[0] === '\x1b[0n') { waiting = Math.max(0, waiting - 1); answered = performance.now(); continue; } const r = reply(m[0]); if (r?.session !== id) continue; if (r.type === 'ready') ready = true; else failed = true; }
   });
   const until = async (what, ms) => { for (const stop = performance.now() + ms; open && !what();) { if (performance.now() > stop) return false; await delay(2); } return open; };
-  const start = async () => { id++; seq = 0; ready = failed = false; encoder = new Encoder({ version: 2, budget: { texels: 8 << 20 } }); socket.write(setup({ scene: 2, size: [640, 480], ...(sound ? { sound: 2 } : {}) }, [], id)); return until(() => ready || failed, 5000).then(ok => ok && ready); };
+  const start = async () => { id++; seq = 0; ready = failed = false; encoder = new Encoder(); plain = new Plain(); socket.write(setup({ scene: 3, size: [640, 480], ...(sound ? { sound: 2 } : {}) }, [], id)); return until(() => ready || failed, 5000).then(ok => ok && ready); };
   try {
     socket.write(probe); let tokens; if (!await until(() => (tokens = /\x1bP>\|([ -~]*)\x1b\\/.exec(text)), 5000)) return;
-    if (!tokens[1].split(' ').includes('SCENE2')) { socket.end('This needs a Relay build with SCENE2.\r\n'); return; }
+    const has = tokens[1].split(' '); if (!['SCENE3', 'SWARM1', 'SORT1'].every(t => has.includes(t))) { socket.end('This needs a Relay build with SCENE3, SWARM1 and SORT1.\r\n'); return; }
     if (BITS) sound = await Sound.open(BITS).catch(() => { console.error('opusscript is not installed, so there is no sound.'); return null; });
     socket.write('\x1b[>11u'); if (!await start()) return;
     const reader = new Reader(); let due = performance.now();
@@ -45,7 +45,7 @@ async function play(socket) {
       const take = () => { const p = pieces.splice(0, 8); stats.sound += p.reduce((n, b) => n + b.length, 0); return p; };
       for (const s of scenes) {
         stats.scenes++; if (waiting >= WINDOW) { stats.skipped++; continue; }
-        if (!waiting) answered = performance.now(); const packet = sound ? join(take(), encoder.frame(s)) : encoder.frame(s), bytes = Buffer.alloc(8); bytes.writeUInt32LE(tick); bytes.writeUInt32LE(mask, 4);
+        if (!waiting) answered = performance.now(); const scene = encoder.frame(plain.frame(s)), packet = sound ? join(take(), scene) : scene, bytes = Buffer.alloc(8); bytes.writeUInt32LE(tick); bytes.writeUInt32LE(mask, 4);
         const wire = frame(packet, id, ++seq, { kind: 'snapshot', bytes }); stats.sent++; stats.bytes += wire.length; waiting++; socket.write(wire + '\x1b[5n');
       }
       if (pieces.length) { const wire = frame(join(take()), id, ++seq); stats.bytes += wire.length; socket.write(wire); }

@@ -4,6 +4,19 @@ An experiment, January 2027. The game and its emulator run on the server. The se
 
 Earlier work in `../n64-stream` matched every pixel and repaired what the client got wrong. Filtering, dithering and blending made nearly every pixel need a repair. **This one sends no pixels and repairs nothing, so the picture is close, not exact.**
 
+## Now SCENE3
+
+Live play and `check.mjs` use [SCENE3](../gamecube-scene/SCENE3.md), the format of every console here. `../gamecube-scene/plain.mjs` translates what `reader.mjs` makes. The web page still uses the older packets, from `SCENE=1 node check.mjs`.
+
+| Free game | Bytes a scene, SCENE1 and SCENE3 | Against the emulator, SCENE1 and SCENE3 |
+| --- | ---: | ---: |
+| Goose64, 40 seconds | 46 and 47 | 33.0 and 33.2 dB |
+| Wizard of the Board, 60 seconds | 21 and 26 | 24.6 and 33.0 dB |
+
+Text and other flat artwork is sharper, because the nearest texel is now picked where the console picks it. Live speed was the same. Games are drawn at 640 by 480 whatever they use. Colors across a large face close to the eye follow perspective, where the console blends them flat across the screen. Gamma is applied to the artwork and colors beforehand, which is exact unless they are added together.
+
+**Star Fox 64 has not been run through SCENE3.** The results below are SCENE1's.
+
 ## Results
 
 Picture only. "Scenes" is how often the game itself draws.
@@ -39,7 +52,7 @@ Picture only. "Scenes" is how often the game itself draws.
 
 ## Play live
 
-Relay's `experimental/rbi-scene` branch draws these scenes itself. Build `tap` as below, then:
+Relay's `experimental/scene3-together` branch draws these scenes itself. Build `tap` as below, then:
 
     RBI_ROOT=path/to/RBI node live.mjs game.z64
 
