@@ -11,6 +11,7 @@ export class Scene {
     const r = new In(this.pack.next(packet)), flags = r.u(), kinds = [this.art, this.meshes, this.styles, this.eyes]; for (const m of this.meshes.values()) m.swarm?.step();
     if (flags & 1) for (const k of kinds) for (let n = r.u(), id = 0; n--;) { id += r.u(); if (!k.delete(id)) throw Error('Forgets what is not here'); }
     if (flags & 2) this.back = word(r);
+    this.keep = !!(flags & 16); if (flags & 8) this.gamma = r.u();
     for (let n = r.u(); n--;) this.art.set(this.made[0]++, picture(r));
     for (let n = r.u(); n--;) this.meshes.set(this.made[1]++, mesh(r));
     for (let n = r.u(); n--;) edit(r, this.meshes.get(r.u()));

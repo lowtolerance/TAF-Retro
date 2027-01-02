@@ -6,15 +6,16 @@ A client advertises `SCENE3`. The setup is `{"setup":{"scene":3,"size":[640,480]
 
 `u` is an unsigned number, 7 bits to a byte, low bits first. `s` is a signed one: 0, -1, 1, -2 and so on. `f` is a little-endian float and `word` four bytes, high first. Packets are raw Deflate, with the last 32 KB as the dictionary.
 
-A client that also advertises `SWARM1` takes the two additions marked with it: models that move by themselves, and triangles left out of a call. Packets that use neither are as before, byte for byte. `SORT1` allows one more key in a style.
+A client that also advertises `SWARM1` takes the two additions marked with it: models that move by themselves, and triangles left out of a call. Packets that use neither are as before, byte for byte. The same goes for four smaller ones: `SORT1` allows one more key in a style, `FOG1` one more kind of fog, and `GAMMA1` and `KEEP1` one more flag each.
 
 ## Packet
 
 | Part | Contents |
 | --- | --- |
-| Flags | u. Bit 1: things to forget follow. Bit 2: a new background follows. Bit 4, `SWARM1`: swarm changes follow |
+| Flags | u. Bit 1: things to forget follow. Bit 2: a new background follows. Bit 4, `SWARM1`: swarm changes follow. Bit 8, `GAMMA1`: a new gamma follows. Bit 16, `KEEP1`: draw this picture over the last one |
 | Forget | Artwork, models, styles and views, each a count and then ascending numbers as differences |
-| Background | word, red first. Every picture starts from it |
+| Background | word, red first. Every picture starts from it, unless it keeps the last. Depth always starts far |
+| Gamma | u, from 25 to 400, and 100 at first. The finished picture is shown raised to the power of 100 over this. What is drawn later still blends with the picture as it was |
 | Artwork | As in SCENE2. Its wrapping is 0, because styles carry that |
 | Models | Below |
 | Model edits | Below |
@@ -75,7 +76,7 @@ Every key is required. Colors count from 0 to 255.
 | `write`, `alpha` | Keep color, keep alpha, and a fixed alpha to leave behind or -1 |
 | `depth` | Comparison, and whether to keep the new depth |
 | `cull` | 0 none, 1 counterclockwise on screen, 2 clockwise, 3 both |
-| `fog` | null, or kind, flat, a, b, c and a color |
+| `fog` | null, or kind, flat, a, b, c and a color. Kind 3, `FOG1`, is kind 2 worked out at the corners and spread across the face. It takes the place of channel 1's alpha |
 | `box` | Left, top, right, bottom |
 | `sort` | `SORT1`, and may be left out. 1 draws neighboring calls that have it face by face, by their farthest corner, farthest first. Equally far ones, to about 1 part in 6,000, keep their order |
 

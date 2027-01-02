@@ -38,7 +38,7 @@ async function play(socket) {
   const start = async () => { id++; seq = 0; ready = failed = false; encoder = new Encoder(); plain = new Plain(); socket.write(setup({ scene: 3, size: [640, 480], ...(sound ? { sound: 2 } : {}) }, [], id)); return until(() => ready || failed, 5000).then(ok => ok && ready); };
   try {
     socket.write(probe); let tokens; if (!await until(() => (tokens = /\x1bP>\|([ -~]*)\x1b\\/.exec(text)), 5000)) return;
-    if (!tokens[1].split(' ').includes('SCENE3')) { socket.end('This needs a Relay build with SCENE3.\r\n'); return; }
+    const has = tokens[1].split(' '); if (!['SCENE3', 'GAMMA1', 'FOG1', 'KEEP1'].every(t => has.includes(t))) { socket.end('This needs a Relay build with SCENE3, GAMMA1, FOG1 and KEEP1.\r\n'); return; }
     if (BITS) sound = await Sound.open(BITS).catch(() => { console.error('opusscript is not installed, so there is no sound.'); return null; });
     socket.write('\x1b[>11u'); if (!await start()) return;
     const reader = new Reader(), kinds = new Map(); let due = performance.now(), tick = 0;

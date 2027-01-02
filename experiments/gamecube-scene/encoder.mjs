@@ -34,7 +34,7 @@ export class Encoder {
     const swarm = new Out(); if (f.swarms?.length) { const q = f.swarms.map(s => { const n = this.made[1], id = mesh(s.mesh); return this.made[1] > n && !s.fresh ? { id, births: s.mesh.swarm.all(), fixes: [] } : { id, births: s.births, fixes: s.fixes }; }); if (q.some(s => s.births.length || s.fixes.length)) swarms.write(swarm, q, this.laws); }
     const now = f.draws.map(d => {
       const k = (d.eye.k ??= d.eye.P.join() + '/' + d.eye.view.join());
-      return { style: find(2, d.style, 0, () => styles.text(d.style)), mesh: mesh(d.mesh), tex: d.art.map(t => (t ? find(0, t.id, t.w * t.h, () => picture(art, t)) + 1 : 0)), colors: d.colors, eye: find(3, k, 0, () => { d.eye.P.forEach(v => eyes.f(v)); d.eye.view.forEach(v => eyes.f(v)); }), want: d.mats, bounds: d.mesh.bounds, P: d.eye.P, view: d.eye.weigh ?? d.eye.view, cells: [d.lamps, d.paths], hide: d.hide ?? [] };
+      return { style: find(2, d.style, 0, () => styles.text(d.style)), mesh: mesh(d.mesh), tex: d.art.map(t => (t ? find(0, t.id, t.w * t.h, () => picture(art, t, f.sorted)) + 1 : 0)), colors: d.colors, eye: find(3, k, 0, () => { d.eye.P.forEach(v => eyes.f(v)); d.eye.view.forEach(v => eyes.f(v)); }), want: d.mats, bounds: d.mesh.bounds, P: d.eye.P, view: d.eye.weigh ?? d.eye.view, cells: [d.lamps, d.paths], hide: d.hide ?? [] };
     });
     // Line the drawing list up with the last one.
     const old = this.draws, key = q => (q.key ??= q.style + '/' + q.mesh + '/' + q.tex), pairs = [], runs = []; let i = 0, j = 0;
@@ -55,7 +55,7 @@ export class Encoder {
     const edits = []; now.forEach((q, n) => { const o = from.get(q); if (o) { const b = change(o, q); if (b) edits.push([n, b]); } });
     list.u(edits.length); let last = -1; for (const [n, b] of edits) { list.u(n - last - 1); last = n; into(b); }
     this.move(moves, now, fresh); this.draws = now; sweep(now, this.nodes);
-    const gone = this.retire(), head = new Out(), sky = f.back !== this.back; head.u((gone ? 1 : 0) | (sky ? 2 : 0) | (swarm.b.length ? 4 : 0)); if (gone) for (const c of gone) head.b.push(c); if (sky) head.word(this.back = f.back);
+    const gone = this.retire(), head = new Out(), sky = f.back !== this.back, tone = f.gamma ?? 100, turn = tone !== (this.tone ?? 100); head.u((gone ? 1 : 0) | (sky ? 2 : 0) | (swarm.b.length ? 4 : 0) | (turn ? 8 : 0) | (f.keep ? 16 : 0)); if (gone) for (const c of gone) head.b.push(c); if (sky) head.word(this.back = f.back); if (turn) head.u(this.tone = tone);
     const num = v => { const o = new Out(); o.u(v); return Buffer.from(o.b); }, parts = [head.b, num(count[0]), art.b, num(count[1]), shapes.b, num(nb), bends.b, swarm.b, num(count[2]), styles.b, num(count[3]), eyes.b, num(nc), cells.b, list.b, moves.b], all = Buffer.concat(parts.map(b => (Buffer.isBuffer(b) ? b : Buffer.from(b))));
     const packet = deflateRawSync(all, this.past.length ? { dictionary: this.past, level: this.level ?? 9, memLevel: 9 } : { level: this.level ?? 9, memLevel: 9 }); this.past = Buffer.concat([this.past, all]).subarray(-32768);
     if (this.measure) for (const [k, v] of Object.entries({ art, shapes, bends, swarm, styles, eyes, cells, list, moves })) this.sizes[k] = (this.sizes[k] ?? 0) + (v.b.length > 1 ? deflateRawSync(Buffer.from(v.b), { level: 9 }).length : 0);
@@ -146,11 +146,12 @@ function blocks(t) {
   const book = [...seen.values()].map(v => v[1]), o = new Uint8Array(book.length * 16); book.forEach((i, q) => { [i, i + 1, i + t.w, i + t.w + 1].forEach((p, k) => { for (let c = 0; c < 4; c++) o[(c * 4 + k) * book.length + q] = t.px[p * 4 + c]; }); }); return { n: book.length, book: o, at };
 }
 // Artwork as in SCENE2. Wrapping is always 0 here, because styles carry it.
-function picture(o, t) {
+// Sorted: palettes in order of color, so that changing artwork stays alike, and none that saves nothing. Suits small pictures.
+function picture(o, t, sorted) {
   const pal = new Map(), px = new Uint32Array(t.px.buffer, t.px.byteOffset, t.w * t.h), n = px.length, idx = new Uint8Array(n); let i = 0; for (; i < n; i++) { let q = pal.get(px[i]); if (q === undefined) { if (pal.size === 256) break; pal.set(px[i], q = pal.size); } idx[i] = q; }
-  const few = i === n, put = b => { for (const v of b) o.b.push(v); }, colors = () => { o.u(pal.size - 1); for (const c of pal.keys()) o.b.push(c & 255, c >>> 8 & 255, c >>> 16 & 255, c >>> 24); }; o.u(t.w); o.u(t.h); o.u(0);
+  const few = i === n, put = b => { for (const v of b) o.b.push(v); }, colors = () => { if (sorted) { const w = c => (c << 24 | (c & 65280) << 8 | c >>> 8 & 65280 | c >>> 24) >>> 0, keys = [...pal.keys()].sort((a, b) => w(a) - w(b)), to = new Map(keys.map((c, i) => [pal.get(c), i])); for (let k = 0; k < n; k++) idx[k] = to.get(idx[k]); pal.clear(); keys.forEach((c, i) => pal.set(c, i)); } o.u(pal.size - 1); for (const c of pal.keys()) o.b.push(c & 255, c >>> 8 & 255, c >>> 16 & 255, c >>> 24); }; o.u(t.w); o.u(t.h); o.u(0);
   if (few && pal.size <= 16) { o.u(0); colors(); for (let y = 0; y < t.h; y++) for (let x = 0; x < t.w; x += 2) o.b.push(idx[y * t.w + x] << 4 | (x + 1 < t.w ? idx[y * t.w + x + 1] : 0)); return; }
-  if (few) { o.u(1); colors(); put(idx); return; }
-  const b = blocks(t); if (b) { o.u(3); o.u(b.n - 1); put(b.book); put(b.at); return; }
+  if (few && (!sorted || pal.size * 4 < n)) { o.u(1); colors(); put(idx); return; }
+  const b = sorted ? null : blocks(t); if (b) { o.u(3); o.u(b.n - 1); put(b.book); put(b.at); return; }
   o.u(2); for (let c = 0; c < 4; c++) for (let y = 0; y < t.h; y++) for (let x = 0; x < t.w; x++) { const k = (y * t.w + x) * 4 + c, L = x ? t.px[k - 4] : 0, U = y ? t.px[k - t.w * 4] : 0; o.b.push((t.px[k] - (x && y ? (L + U) >> 1 : L + U)) & 255); }
 }

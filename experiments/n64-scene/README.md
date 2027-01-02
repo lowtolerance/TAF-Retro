@@ -8,16 +8,19 @@ Earlier work in `../n64-stream` matched every pixel and repaired what the client
 
 Live play and `check.mjs` use [SCENE3](../gamecube-scene/SCENE3.md), the format of every console here. `../gamecube-scene/plain.mjs` translates what `reader.mjs` makes. The web page still uses the older packets, from `SCENE=1 node check.mjs`.
 
-| Free game | Bytes a scene, SCENE1 and SCENE3 | Against the emulator, SCENE1 and SCENE3 |
+| Game | Bytes a scene, SCENE1 and SCENE3 | Against the emulator, SCENE1 and SCENE3 |
 | --- | ---: | ---: |
+| Star Fox 64, 2 minutes: title, menu, map, briefing, Corneria | 2,482 and 2,578 | 29.7 and 29.5 dB |
 | Goose64, 40 seconds | 46 and 47 | 33.0 and 33.2 dB |
 | Wizard of the Board, 60 seconds | 21 and 26 | 24.6 and 33.0 dB |
 
-Text and other flat artwork is sharper, because the nearest texel is now picked where the console picks it. Live speed was the same. Games are drawn at 640 by 480 whatever they use. Colors across a large face close to the eye follow perspective, where the console blends them flat across the screen. Gamma is applied to the artwork and colors beforehand, which is exact unless they are added together.
+Text and other flat artwork is sharper, because the nearest texel is now picked where the console picks it. Games are drawn at 640 by 480 whatever they use. Star Fox 64 needed three things that SCENE3 did not have, all optional: gamma on the finished picture, fog worked out at the corners, and drawing over the last picture, for the trails in its menu.
 
-**Star Fox 64 has not been run through SCENE3.** The results below are SCENE1's.
+Colors across a large face close to the eye follow perspective, where the console blends them flat across the screen. The console reads artwork half a pixel over. That is copied for see-through artwork, and not for solid faces, whose edges would move.
 
 ## Results
+
+These are SCENE1's.
 
 Picture only. "Scenes" is how often the game itself draws.
 
